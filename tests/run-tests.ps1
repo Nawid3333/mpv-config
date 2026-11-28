@@ -1390,6 +1390,24 @@ function Invoke-StaticCheck {
             'rebuild it with the command in mpv-single.cs (with /resource:mpv-single.cs) and commit both'
     }
 
+    # -- no mpv window starts minimized ------------------------------------------------
+    # A window minimized from its start has no size: libplacebo makes no Vulkan swapchain
+    # for it ("maxImageExtent reported as 0x0, hidden window? skipping"), and mpv quits
+    # ("Error opening/initializing the VO window", with --force-window=immediate) or ends
+    # the file ("Could not initialize video chain"): the "Play in a new window" that waited
+    # minimized never came up. The headless tier runs vo=null, which never draws, so only
+    # this check sees it: the launcher and the scripts that start an mpv, comments aside.
+    $starters = @(Get-Item -LiteralPath (Join-Path $RepoRoot 'mpv-single.cs')) +
+        @(Get-ChildItem -LiteralPath (Join-Path $Cfg 'Scripts') -Recurse -File -Include '*.lua', '*.ps1')
+    $minimizedStarts = @(foreach ($file in $starters) {
+            $comment = switch ($file.Extension) { '.cs' { '^\s*//' } '.lua' { '^\s*--' } default { '^\s*#' } }
+            Select-String -LiteralPath $file.FullName -Pattern '--window-minimized(?!=no\b)' |
+                Where-Object { $_.Line -notmatch $comment } |
+                ForEach-Object { "$($file.Name):$($_.LineNumber)" }
+        })
+    Test-Check $t 'no launcher or script starts an mpv window minimized' ($minimizedStarts.Count -eq 0) `
+        "--window-minimized in $($minimizedStarts -join ', '): such an mpv cannot start its video output"
+
     # -- what upstream-watch.ps1 compares with its upstream ---------------------------------
     # It reads each version this repository records from THIRD-PARTY-NOTICES.md and the
     # linters' workflow files; a row reworded there would leave it comparing nothing, and the
@@ -1881,7 +1899,7 @@ function Invoke-StaticCheck {
 # ONE mpv (in mpv's GUI mode), all of them in its playlist; a file opened later
 # is offered in that mpv, never in one that plays a stream, which plays its files
 # on; the banner "Play in a new window" (choose window) gives the new file a
-# second mpv that waits paused and minimized; Ctrl opens a new mpv; with only a stream playing a local
+# second mpv that plays (not minimized); Ctrl opens a new mpv; with only a stream playing a local
 # file gets its own mpv; an mpv without the script (on the one pipe name older
 # launchers used) still gets the file. mpv runs with vo=null/ao=null, so no
 # window: which window is in front (the launcher's choice among several local
@@ -2021,25 +2039,24 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
         Test-Check $t '... and the window raised is that mpv''s, not another one''s' (
             $null -ne $served -and $raised -eq [string]$served) "raised $raised, the pipe's mpv $served, the others $($stream.Id), $($other.Id)"
 
-        # "Play in a new window": a second mpv takes the new file and waits, paused and
-        # minimized; the first plays its files on
+        # "Play in a new window": a second mpv takes the new file and plays it, never minimized (mpv's Vulkan output
+        # cannot start in a window minimized from its start: mpv ends the file); the launcher raises it once it has a
+        # window, which vo=null never gives. The first plays its files on.
         $null = & $call $main '["script-message-to","single_instance","choose","window"]'
         & $waitFor { @(& $players).Count -eq 2 } 10000
         & $launchersDone
         $second = @(& $players | Where-Object { $_.Id -ne $served })
         $secondPipe = if ($second.Count -eq 1) { & $pipeOf $second[0].Id }
         $file = if ($secondPipe) { & $ask $secondPipe 'filename' }
-        # loaded (auto-start.lua's file-loaded has run), and a moment more: --pause alone holds it until then
+        # loaded (auto-start.lua's file-loaded has run), and a moment more
         if ($secondPipe) {
             & $waitFor { $null -ne (& $ask $secondPipe 'duration') } 10000
             Start-Sleep -Milliseconds 500
         }
         $paused = if ($secondPipe) { & $ask $secondPipe 'pause' }
-        $at = if ($secondPipe) { & $ask $secondPipe 'time-pos' }
         $minimized = if ($secondPipe) { & $ask $secondPipe 'window-minimized' }
         Test-Check $t '"Play in a new window": the new file goes to a second mpv' ($second.Count -eq 1 -and $file -eq 'd.mkv') "$($second.Count) new mpv players, playing $file"
-        Test-Check $t '... which waits paused and minimized, at its start' (
-            $paused -eq $true -and $null -ne $at -and $at -lt 0.5 -and $minimized -eq $true) "pause $paused, time-pos $at, window-minimized $minimized"
+        Test-Check $t '... which plays it, not minimized' ($paused -eq $false -and $minimized -eq $false) "pause $paused, window-minimized $minimized"
         $file = & $ask $main 'filename'
         $playlist = & $ask $main 'playlist-count'
         $mainPaused = & $ask $main 'pause'
@@ -2804,20 +2821,6 @@ $HeadlessTests = @(
             @{ Script = 'headless/test-remember-speed-first-load.lua'; File = 'plain/clip.mkv' })
     }
     @{ Name = 'auto-start'; Phases = @(@{ Script = 'headless/test-auto-start.lua'; File = 'plain/clip.mkv' }) }
-    @{ Name = 'auto-start-paused'; Phases = @(@{ Script = 'headless/test-auto-start-paused.lua'; File = 'plain/clip.mkv'
-            Args = @('--pause', '--script-opts-append=auto_start-start_paused=yes')
-        })
-    }
-    # ... and a first file that fails: av://lavfi with a filter that does not exist
-    @{ Name = 'auto-start-paused-failed'; Phases = @(@{ Script = 'headless/test-auto-start-paused-failed.lua'; File = 'av://lavfi:no-such-filter'
-            Args = @('--pause', '--idle=yes', '--script-opts-append=auto_start-start_paused=yes')
-        })
-    }
-    # ... and a failed first entry before a good one (the Args' file comes first in the playlist)
-    @{ Name = 'auto-start-paused-bad-first'; Phases = @(@{ Script = 'headless/test-auto-start-paused-bad-first.lua'; File = 'plain/clip.mkv'
-            Args = @('--pause', '--idle=yes', '--script-opts-append=auto_start-start_paused=yes', 'av://lavfi:no-such-filter')
-        })
-    }
     @{ Name = 'pause-flash'; Phases = @(@{ Script = 'headless/test-pause-flash.lua'; File = 'plain/clip.mkv' }) }
     # an OSD surface: uosc lays out (and publishes user-data/uosc/bottom-ui) only with one; a
     # sound track, or uosc draws no volume slider

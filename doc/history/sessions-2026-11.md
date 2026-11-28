@@ -256,3 +256,25 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   merge. The headless thumbfast tests passed (and failed with `stream_cache=no`) before the last small changes (the
   one-lookup poll, a nil guard, a declaration wrapped); an mpv of the owner's then ran, so only static checks
   followed.
+
+## 2026-11-28: "Play in a new window" never came up
+
+- The owner's report: a second stream sent from FastStream while one played, "Play in a new window" clicked, and
+  nothing happened - no second mpv, the first played on; FastStream's icon said the new mpv did not take the stream.
+- Measured: the helper started the new window (Windows' PowerShell log showed its launches; a process watcher saw the
+  mpv) with `--pause --window-minimized=yes`, and it quit 0.4 s after its start with exit code 1. The same start in a
+  copy of the install, with mpv's log: libplacebo's "maxImageExtent reported as 0x0, hidden window? skipping", then
+  "Error opening/initializing the VO window", "Exiting... (Fatal error)": a window minimized from its start has no
+  size, no Vulkan swapchain is made for it, and with `--force-window=immediate` that is fatal. Without
+  `--window-minimized` the same start lived and played. Minimized over IPC once the window was up, the stream's load
+  then resized the window while minimized and mpv ended the file ("Could not initialize video chain", exit 2). The
+  launcher's paused window for Explorer files (`--paused`) failed the same way: its video "video output
+  initialization failed", then autoload's next entries one by one. The headless suite never saw it: vo=null draws
+  nothing.
+- The owner's wish: the new stream in a window of its own to watch, the old one playing on. So "Play in a new
+  window" is now a plain new mpv, raised and playing: FastStream asks the helper for one (FastStream #874), and
+  single-instance.lua starts the launcher with `--new-window` only. The launcher takes an old `--paused` and ignores
+  it; auto-start.lua's `start_paused` and its three tests are gone. It would not have held anyway: the helper's mpv
+  starts idle, and auto-start cleared the wait at once (the copy's window played on its load).
+- A static check refuses `--window-minimized` (other than `=no`) in the launcher and in every script that starts an
+  mpv: red on the old launcher (mpv-single.cs:601).
