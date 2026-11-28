@@ -94,10 +94,10 @@ suite checks every feature.
   and open together become one playlist.
 - A window playing a stream (from FastStream, a web link) is left alone: a
   local file then gets a window of its own.
-- While a file plays, the one you open does not replace it: two banners top
-  right ask **Play here** or **Play in a new window** (that window waits
-  paused and minimized in the taskbar, ready when you are). No click within
-  15 seconds, and nothing changes; if the old one ends first, the new one
+- While a file plays, the one you open does not replace it: banners top
+  right ask **Play here**, **Add to queue** or **Play in a new window** (a
+  second window that plays it, while the first plays on). No click within
+  15 seconds, and it goes to the queue; if the old one ends first, the new one
   plays. Hold `Ctrl` while opening a file to get a new window straight away.
 
 **Streams from the browser**

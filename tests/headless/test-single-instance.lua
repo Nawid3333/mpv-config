@@ -1,6 +1,6 @@
 -- single-instance.lua: a file mpv-single.exe hands over while another plays
 -- leaves that one playing, and two corner banners ask: play it here, or in a
--- new window that waits paused (the launcher it would start is published, not
+-- new window that plays (the launcher it would start is published, not
 -- run: this test names one that does not exist). No click: nothing changes.
 --
 -- run-tests.ps1 runs this one on a real OSD surface (--vo=sixel), so notify.lua
@@ -144,9 +144,9 @@ H.run(function()
 	-- a double click on "Play in a new window", as some hands do: the first click takes the choice
 	double_click_at(middle('window'))
 	H.expect(
-		'"Play in a new window" starts the launcher for a window that waits paused',
+		'"Play in a new window" starts the launcher for a window that plays',
 		spawned,
-		LAUNCHER .. ' --new-window --paused -- ' .. new
+		LAUNCHER .. ' --new-window -- ' .. new
 	)
 	plays_on('... and the old file plays on here', clip)
 	H.eq('... its playlist as it was', playlist(), old_list)
@@ -198,7 +198,7 @@ H.run(function()
 	H.expect(
 		'the whole burst goes to the new window, a file that came after the click too',
 		spawned,
-		LAUNCHER .. ' --new-window --paused -- ' .. new .. ' ' .. before .. ' ' .. after
+		LAUNCHER .. ' --new-window -- ' .. new .. ' ' .. before .. ' ' .. after
 	)
 	H.eq('... none of it to the playlist here', playlist(), list)
 	plays_on('... and the old file plays on here', clip)
@@ -211,13 +211,13 @@ H.run(function()
 	H.expect(
 		'a hand-off right after "Play in a new window" starts that window with its files',
 		spawned,
-		LAUNCHER .. ' --new-window --paused -- ' .. new,
+		LAUNCHER .. ' --new-window -- ' .. new,
 		nil,
 		0.5
 	)
 	H.check('... and is offered itself', H.wait_until(offer, 2))
 	mp.commandv('script-message-to', 'single_instance', 'choose', 'window')
-	H.expect('... in a window of its own', spawned, LAUNCHER .. ' --new-window --paused -- ' .. before, nil, 3)
+	H.expect('... in a window of its own', spawned, LAUNCHER .. ' --new-window -- ' .. before, nil, 3)
 	plays_on('... and the old file plays on here', clip)
 
 	-- a newer hand-off while the pointer rests on "Play here": a click a moment after was meant for the one replaced

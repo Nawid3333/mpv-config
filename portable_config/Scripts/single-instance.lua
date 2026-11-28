@@ -1,7 +1,7 @@
 -- single-instance.lua - a file opened from Explorer while another plays: the
 -- old one plays on, and banners ask where the new one goes - here, in its
--- place, behind it in the queue (queue/main.lua), or to a new window that waits
--- paused and minimized
+-- place, behind it in the queue (queue/main.lua), or to a new window that plays
+-- in front
 
 local mp = require('mp')
 local clicks = dofile(mp.command_native({ 'expand-path', '~~/script-modules/banner-click.lua' }))
@@ -113,7 +113,7 @@ local function show_banners(current)
 		'show',
 		BANNERS.window,
 		'Play in a new window',
-		'It waits there paused; ' .. old .. ' plays on',
+		old .. ' plays on',
 		seconds
 	)
 end
@@ -182,7 +182,9 @@ local function start_window()
 		going.timer:kill()
 	end
 	leaving = nil
-	local args = { going.launcher, '--new-window', '--paused', '--' }
+	-- a window that plays: one minimized from its start has no size, and mpv's
+	-- Vulkan output cannot start in it (mpv ends the file)
+	local args = { going.launcher, '--new-window', '--' }
 	for _, file in ipairs(going.files) do
 		args[#args + 1] = file
 	end
@@ -265,8 +267,7 @@ local function open(mode, launcher, ...)
 end
 
 -- here: the offered files in place of what plays; queue: behind it, in the queue;
--- window: the launcher starts a new mpv for them, paused and minimized
--- (mpv-single.exe --paused)
+-- window: the launcher starts a new mpv for them, which plays in front
 choose = function(choice)
 	local taken = offer
 	if not taken or not BANNERS[choice] or (choice == 'queue' and not queued()) then
