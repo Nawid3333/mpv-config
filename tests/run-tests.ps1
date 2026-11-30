@@ -2265,10 +2265,11 @@ function Initialize-TestRoot {
 }
 
 function Invoke-Mpv {
-    param([string]$Exe, [string[]]$Arguments, [hashtable]$Environment = @{}, [int]$TimeoutSeconds = 120)
+    param([string]$Exe, [string[]]$Arguments, [hashtable]$Environment = @{}, [int]$TimeoutSeconds = 120, [string]$StdinFile)
     $psi = [System.Diagnostics.ProcessStartInfo]::new($Exe)
     foreach ($a in $Arguments) { $psi.ArgumentList.Add($a) }
     $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = [bool]$StdinFile
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
@@ -2276,7 +2277,17 @@ function Invoke-Mpv {
     $p = [System.Diagnostics.Process]::Start($psi)
     $stdout = $p.StandardOutput.ReadToEndAsync()
     $stderr = $p.StandardError.ReadToEndAsync()
-    $timedOut = -not $p.WaitForExit($TimeoutSeconds * 1000)
+    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+    if ($StdinFile) {
+        # mpv plays its stdin (`type file | mpv -`): the file goes through a pipe, which closes after it, so mpv
+        # reads the end of the file as the end of the stream. An mpv that ends first breaks the pipe: not an error here.
+        $source = [IO.File]::OpenRead($StdinFile)
+        try { $null = $source.CopyToAsync($p.StandardInput.BaseStream).Wait([int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)) }
+        catch { Write-Verbose "stdin of $Exe closed early: $_" }
+        try { $p.StandardInput.Close() } catch { Write-Verbose "stdin of $Exe closed early: $_" }
+        $source.Dispose()
+    }
+    $timedOut = -not $p.WaitForExit([int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds))
     if ($timedOut) { $p.Kill($true); $p.WaitForExit() }
     [pscustomobject]@{ ExitCode = $p.ExitCode; StdOut = $stdout.Result; StdErr = $stderr.Result; TimedOut = $timedOut }
 }
@@ -2567,8 +2578,9 @@ function Invoke-RuntimeTest {
         $script = Join-Path $TestsDir $ph.Script
         # a phase's own Args come last, so they override the tier's (last option wins)
         # a phase without a File starts mpv empty (idle), as a double-click on mpv.exe does;
-        # an av:// File (a lavfi source) is opened as it is, not from the media folder
-        $fileArgs = !$ph.File ? @('--idle=yes') : $ph.File -like 'av://*' ? @('--', $ph.File) : @('--', (Join-Path $Media $ph.File))
+        # an av:// File (a lavfi source) and '-' (mpv's stdin, the phase's Stdin file from the media folder) are
+        # opened as they are, not from the media folder
+        $fileArgs = !$ph.File ? @('--idle=yes') : ($ph.File -like 'av://*' -or $ph.File -eq '-') ? @('--', $ph.File) : @('--', (Join-Path $Media $ph.File))
         # the first-start welcome banner (welcome.lua) would show in every test: off unless a phase turns it on
         $mpvArgs = @("--script=$script", "--log-file=$log", '--no-terminal', '--script-opts-append=welcome-auto=no') +
         $ExtraArgs + @($ph.ContainsKey('Args') ? $ph.Args : @()) + $fileArgs
@@ -2579,7 +2591,8 @@ function Invoke-RuntimeTest {
         }
         # a phase's own Env goes to its mpv too (ytdl-node: a LOCALAPPDATA of its own)
         if ($ph.ContainsKey('Env')) { foreach ($k in $ph.Env.Keys) { $vars[$k] = $ph.Env[$k] } }
-        $r = Invoke-Mpv $Exe $mpvArgs $vars -TimeoutSeconds $TimeoutSeconds
+        $stdin = $ph.ContainsKey('Stdin') ? (Join-Path $Media $ph.Stdin) : ''
+        $r = Invoke-Mpv $Exe $mpvArgs $vars -TimeoutSeconds $TimeoutSeconds -StdinFile $stdin
         $label = $Test.Phases.Count -gt 1 ? "[$phase/$($Test.Phases.Count)] " : ''
         $seen = 0
         $done = $false
@@ -2874,6 +2887,11 @@ $HeadlessTests = @(
     }
     # the thumbnailer is the runner's own mpv.exe (Initialize-TestRoot): nothing on PATH
     @{ Name = 'thumbfast-package'; Phases = @(@{ Script = 'headless/test-thumbfast-package.lua'; File = 'faststream-mpv-hls-tst001/0.m3u8'
+                Args = @("--script-opts-append=thumbfast-mpv_path=$((Join-Path $WorkDir 'root/mpv.exe').Replace('\', '/'))")
+            })
+    }
+    # a video from mpv's stdin, as `type clip.mkv | mpv -` plays it
+    @{ Name = 'thumbfast-pipe'; Phases = @(@{ Script = 'headless/test-thumbfast-pipe.lua'; File = '-'; Stdin = 'plain/clip.mkv'
                 Args = @("--script-opts-append=thumbfast-mpv_path=$((Join-Path $WorkDir 'root/mpv.exe').Replace('\', '/'))")
             })
     }

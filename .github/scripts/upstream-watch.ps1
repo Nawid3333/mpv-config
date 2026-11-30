@@ -118,7 +118,7 @@ function Get-Watch([hashtable]$Rec) {
     catch { & $fail 'PSScriptAnalyzer' $_.Exception.Message }
     & $tag 'stylua' 'JohnnyMorganz/StyLua' 'stylua-update.yml offers it; if its pull request does not come, move it by hand'
     & $tag 'uosc' 'tomasklaen/uosc' 'update the folder, re-apply every "Local change" (AGENTS.md lists them)'
-    & $commit 'thumbfast' 'po5/thumbfast' 'thumbfast.lua' 're-apply the two local changes (THIRD-PARTY-NOTICES.md)'
+    & $commit 'thumbfast' 'po5/thumbfast' 'thumbfast.lua' 'take its new commits into thumbfast.lua, keep every "Local change" (THIRD-PARTY-NOTICES.md lists them)'
     & $commit 'autoload.lua' 'mpv-player/mpv' 'TOOLS/lua/autoload.lua' 'offered on a pull request (autoload-update)'
     & $tag 'Anime4K' 'bloc97/Anime4K' 'judge it by eye first (AGENTS.md: Anime4K stays the Anime preset), new SHA-256s'
     & $tag 'FSRCNNX' 'igv/FSRCNN-TensorFlow' 'new file and SHA-256; the gpu tier'
