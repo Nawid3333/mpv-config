@@ -2274,22 +2274,27 @@ function Invoke-Mpv {
     $psi.RedirectStandardError = $true
     $psi.CreateNoWindow = $true
     foreach ($k in $Environment.Keys) { $psi.Environment[$k] = [string]$Environment[$k] }
-    $p = [System.Diagnostics.Process]::Start($psi)
-    $stdout = $p.StandardOutput.ReadToEndAsync()
-    $stderr = $p.StandardError.ReadToEndAsync()
-    $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
-    if ($StdinFile) {
-        # mpv plays its stdin (`type file | mpv -`): the file goes through a pipe, which closes after it, so mpv
-        # reads the end of the file as the end of the stream. An mpv that ends first breaks the pipe: not an error here.
-        $source = [IO.File]::OpenRead($StdinFile)
-        try { $null = $source.CopyToAsync($p.StandardInput.BaseStream).Wait([int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)) }
-        catch { Write-Verbose "stdin of $Exe closed early: $_" }
-        try { $p.StandardInput.Close() } catch { Write-Verbose "stdin of $Exe closed early: $_" }
-        $source.Dispose()
+    # opened before mpv starts: a missing file stops the run here, with no mpv left behind
+    $source = $StdinFile ? [IO.File]::OpenRead($StdinFile) : $null
+    try {
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $stdout = $p.StandardOutput.ReadToEndAsync()
+        $stderr = $p.StandardError.ReadToEndAsync()
+        $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+        $copyLate = $false
+        if ($source) {
+            # mpv plays its stdin (`type file | mpv -`): the file goes through a pipe, which closes after it, so mpv
+            # reads the end of the file as the end of the stream. An mpv that ends first breaks the pipe: not an
+            # error here. A copy still going at the deadline is the phase's timeout.
+            try { $copyLate = -not $source.CopyToAsync($p.StandardInput.BaseStream).Wait([int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)) }
+            catch { Write-Verbose "stdin of $Exe closed early: $_" }
+            if (-not $copyLate) { try { $p.StandardInput.Close() } catch { Write-Verbose "stdin of $Exe closed early: $_" } }
+        }
+        $timedOut = $copyLate -or -not $p.WaitForExit([int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds))
+        if ($timedOut) { $p.Kill($true); $p.WaitForExit() }
+        [pscustomobject]@{ ExitCode = $p.ExitCode; StdOut = $stdout.Result; StdErr = $stderr.Result; TimedOut = $timedOut }
     }
-    $timedOut = -not $p.WaitForExit([int][Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds))
-    if ($timedOut) { $p.Kill($true); $p.WaitForExit() }
-    [pscustomobject]@{ ExitCode = $p.ExitCode; StdOut = $stdout.Result; StdErr = $stderr.Result; TimedOut = $timedOut }
+    finally { if ($source) { $source.Dispose() } }
 }
 
 function Initialize-Clip {
