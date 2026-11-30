@@ -166,11 +166,27 @@ function H.expect_event(name)
 	end
 end
 
--- Loads a file and waits until it is playing (file-loaded + playback-restart).
+-- Loads a file and waits until it is playing: the playback-restart after its own
+-- start-file. The file before's restart can still wait in this script's event
+-- queue, and a seek sent on it lands while the new file opens (mpv drops it).
 function H.load(path, timeout)
-	local restarted = H.expect_event('playback-restart')
-	mp.commandv('loadfile', path, 'replace')
-	return restarted(timeout or 15)
+	local id, mine, restarted = nil, false, false
+	local function started(event)
+		mine = event.playlist_entry_id == id
+	end
+	local function restart()
+		restarted = restarted or mine
+	end
+	mp.register_event('start-file', started)
+	mp.register_event('playback-restart', restart)
+	local result = mp.command_native({ 'loadfile', path, 'replace' })
+	id = result and result.playlist_entry_id
+	local ok = H.wait_until(function()
+		return restarted
+	end, timeout or 15)
+	mp.unregister_event(started)
+	mp.unregister_event(restart)
+	return ok
 end
 
 -- A left click on the video through mpv's own input path: move there, press,
