@@ -1056,6 +1056,12 @@ function Invoke-StaticCheck {
     # network stream it is (faststream-fragment.lua), uosc to draw its buffer, thumbfast for its thumbnails.
     Test-Check $t 'uosc local change present: main.lua takes a stream played from the helper''s playlist files for a stream' (
         $uoscMain.Contains("via_network or fragment.target(mp.get_property('path')) ~= nil")) 're-apply it after a uosc update (AGENTS.md)'
+    # every track in the Subtitles, Audio and Video menus: a download icon that saves it (track-save/main.lua)
+    $uoscMenus = Get-Content -Raw (Join-Path $Cfg 'Scripts/uosc/lib/menus.lua')
+    Test-Check $t 'uosc local change present: menus.lua gives each track a "Save to file" action (track-save)' (
+        $uoscMenus.Contains("local save_action = { name = 'save', icon = 'download', label = t('Save to file') }") -and
+        $uoscMenus.Contains("local track_actions = { save_action }") -and $uoscMenus.Contains("local track_external_actions = { save_action }") -and
+        $uoscMenus.Contains("mp.commandv('script-message-to', 'track_save', 'save', opts.type, tostring(event.value))")) 're-apply it after a uosc update (AGENTS.md)'
     $thumbfastLua = Get-Content -Raw (Join-Path $Cfg 'Scripts/thumbfast.lua')
     Test-Check $t 'thumbfast local change present: a stream played from the helper''s playlist files is a network stream' (
         $thumbfastLua.Contains("or (fragment.target(properties['path']) and not options.network)")) 're-apply it after a thumbfast update (THIRD-PARTY-NOTICES.md)'
@@ -2606,6 +2612,22 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $embedded) | Out-Null
         & $ff -v error -y -i $talk -i $talkSrt -map 0 -map 1 -c copy -c:s srt $embedded
     }
+    # track-save's file: one video, two audio tracks told apart by codec, rate, channels and language,
+    # a German subtitle track; '#', spaces and a letter outside ASCII in its name. Made with ffmpeg too.
+    $box = Join-Path $m ('trackbox/Film #1 Gr' + [char]0xFC + 'sse.mkv')
+    if (-not (Test-Path -LiteralPath $box) -and $ff) {
+        $boxSrt = Join-Path $m 'trackbox-src/lines.srt'
+        New-Item -ItemType Directory -Force (Split-Path -Parent $box), (Split-Path -Parent $boxSrt) | Out-Null
+        Set-Content -LiteralPath $boxSrt -Encoding utf8 -Value ("1`n00:00:01,000 --> 00:00:02,500`nErste Zeile`n`n" +
+            "2`n00:00:03,000 --> 00:00:04,500`nZweite Zeile`n")
+        $tmp = Join-Path (Split-Path -Parent $box) 'making.mkv'
+        & $ff -v error -y -f lavfi -i 'testsrc2=size=320x180:rate=24:duration=8' -f lavfi -i 'sine=frequency=440:sample_rate=44100:duration=8' `
+            -f lavfi -i 'sine=frequency=1000:sample_rate=48000:duration=8' -i $boxSrt -map 0:v -map 1:a -map 2:a -map 3:s `
+            -c:v libx264 -preset ultrafast -g 24 -c:a:0 aac -c:a:1 flac -ac:a:1 2 -c:s srt `
+            -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -metadata:s:s:0 language=ger $tmp
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $tmp)) { throw "making $box failed (ffmpeg exit $LASTEXITCODE)" }
+        Move-Item -LiteralPath $tmp -Destination $box -Force
+    }
     Initialize-Clip $Exe (Join-Path $m 'fs-movie/film#fs-content=movie&fs-id=0f0f0f0f0f0f0f0f.mkv') 320x180 20
     # an HDR10 clip (10-bit HEVC, bt.2020, PQ) for mpv.conf's [hdr-target-peak]:
     # matrix via lavfi setparams, primaries/transfer as encoder options (mpv's
@@ -2931,6 +2953,11 @@ $HeadlessTests = @(
             @{ Script = 'headless/test-subtitle-cleanup.lua'; File = 'plain/clip.mkv'; Phase = 'none'; After = $OldSubtitles }
             @{ Script = 'headless/test-subtitle-cleanup.lua'; File = 'plain/clip.mkv'; Phase = 'start'; After = $DropSubtitles })
     }
+    # saved tracks go to the test's own folder; the test loads trackbox/ itself (made only where ffmpeg is)
+    @{ Name = 'track-save'; Phases = @(@{ Script = 'headless/test-track-save.lua'; File = 'plain/clip.mkv'
+                Args = @('--script-opts-append=track_save-folder=' + (Join-Path $WorkDir 'saved-tracks'))
+            })
+    }
     @{ Name = 'subtitle-sync'; Phases = @(@{ Script = 'headless/test-subtitle-sync.lua'; File = 'sync/talk.mkv' }) }
     @{ Name = 'subtitle-sync-retry'; Phases = @(@{ Script = 'headless/test-subtitle-sync-retry.lua'; File = 'sync/talk.mkv' }) }
     @{ Name = 'subtitle-sync-lanes'; Phases = @(@{ Script = 'headless/test-subtitle-sync-lanes.lua'; File = 'sync/talk.mkv' }) }
@@ -3055,6 +3082,7 @@ $ShardSeconds = @{
     'subtitle-sync-retry' = 3.5
     'subtitle-sync' = 7.7
     'subtitles' = 1.6
+    'track-save' = 14
     'ui-hover' = 18.4
     'upscale' = 14.9
     'video-info' = 3.2

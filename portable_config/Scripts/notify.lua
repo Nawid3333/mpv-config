@@ -64,6 +64,8 @@ local ICONS = {
 	['faststream-queue'] = 'playlist_add',
 	-- the queue's countdown and notices (queue/main.lua)
 	['queue'] = 'playlist_play',
+	-- a track saved to a file (track-save/main.lua): the track menus' download icon
+	['track-save'] = 'download',
 }
 
 -- The offer banners come three at a time: smaller, so they stay clear of uosc's volume slider below them.
