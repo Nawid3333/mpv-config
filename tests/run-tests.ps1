@@ -136,10 +136,10 @@ function Write-Section([string]$Title) {
 # ---------------------------------------------------------------------------
 # A process named mpv, running from $Dir: a copy of ping (no mpv starts). Stop it with
 # Close-StandInMpv.
-function Open-StandInMpv([string]$Dir) {
+function Open-StandInMpv([string]$Dir, [string]$Name = 'mpv.exe') {
     New-Item -ItemType Directory -Force $Dir | Out-Null
-    Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32\PING.EXE') (Join-Path $Dir 'mpv.exe') -Force
-    return Start-Process -FilePath (Join-Path $Dir 'mpv.exe') -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
+    Copy-Item -LiteralPath (Join-Path $env:WINDIR 'System32\PING.EXE') (Join-Path $Dir $Name) -Force
+    return Start-Process -FilePath (Join-Path $Dir $Name) -ArgumentList '-n', '60', '127.0.0.1' -WindowStyle Hidden -PassThru
 }
 function Close-StandInMpv($Process) {
     Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue
@@ -1144,7 +1144,18 @@ function Invoke-StaticCheck {
             $_ -in 'updater.bat', 'installer/updater.ps1' -or $_ -match '^(portable_config|\.github|\.githooks|tests|lua-api)/' -or $_ -match '\.\.'
         } | ForEach-Object { "upstream_files names $_" })
     Test-Check $t "mpv-build.json pins a complete build ($($buildJson.tag), $($buildFiles.Count) files)" ($pinBad.Count -eq 0) ($pinBad -join '; ')
-    $ownFiles = @($buildFiles) + 'yt-dlp.exe'
+    # shinchiro's ffmpeg.exe from the same release, built from the FFmpeg revision mpv's
+    # libraries are (its asset's git hash is that revision's): Scripts use it next to mpv.exe
+    $ffPin = $buildJson.ffmpeg_archive
+    $ffFiles = @($ffPin.files.PSObject.Properties.Name)
+    $ffBad = @()
+    $ffRev = if ("$($buildJson.ffmpeg)" -match '-g([0-9a-f]+)$') { $Matches[1] } else { '?' }
+    if ($ffPin.asset -ne ('ffmpeg-{0}-git-{1}.7z' -f $buildJson.arch, $ffRev)) { $ffBad += "asset '$($ffPin.asset)' (want the $($buildJson.arch) build of FFmpeg $($buildJson.ffmpeg))" }
+    if ($ffPin.url -ne "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/$($buildJson.tag)/$($ffPin.asset)") { $ffBad += "url '$($ffPin.url)'" }
+    if ("$($ffPin.sha256)" -notmatch '^[0-9a-f]{64}$') { $ffBad += 'sha256' }
+    if (($ffFiles -join ',') -ne 'ffmpeg.exe' -or "$($ffPin.files.'ffmpeg.exe')" -notmatch '^[0-9a-f]{64}$') { $ffBad += "files: $($ffFiles -join ', ') (want ffmpeg.exe and its sha256)" }
+    Test-Check $t "mpv-build.json pins ffmpeg.exe from the same release and FFmpeg revision ($($ffPin.asset))" ($ffBad.Count -eq 0) ($ffBad -join '; ')
+    $ownFiles = @($buildFiles) + @($ffFiles) + 'yt-dlp.exe'
     $tracked = @(& git -C $RepoRoot ls-files -- @ownFiles)
     Test-Check $t "mpv's own files and yt-dlp.exe are not in git (install-mpv.ps1 installs them)" ($tracked.Count -eq 0) `
         "tracked: $($tracked -join ', ') - git rm --cached them"
@@ -1175,6 +1186,10 @@ function Invoke-StaticCheck {
         $have = (Test-Path $exe) ? (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() : 'missing'
         $same = $have -eq $buildJson.upstream_files.'mpv.exe'
         Add-Result $t "the installed mpv.exe is the pinned build ($($buildJson.tag))" ($same ? 'PASS' : 'INFO') ($same ? '' : 'not yet - run updater.bat')
+        $exe = Join-Path $RepoRoot 'ffmpeg.exe'
+        $have = (Test-Path $exe) ? (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower() : 'missing'
+        $same = $have -eq $ffPin.files.'ffmpeg.exe'
+        Add-Result $t "the installed ffmpeg.exe is the pinned one ($($ffPin.asset))" ($same ? 'PASS' : 'INFO') ($same ? '' : 'not yet - run updater.bat')
     }
 
     # -- privacy: this repository is public -------------------------------------------
@@ -1359,13 +1374,57 @@ function Invoke-StaticCheck {
         try { $r = Invoke-Installer pwsh $root $json @('-Archive', $archive) }
         finally { Close-StandInMpv $other }
         Test-Check $t '... with an mpv running from another folder whose name starts the same' ($r.Code -eq 0 -and (Test-Installed $root)) $r.Out
+        # ffmpeg.exe comes from an archive of its own (ffmpeg_archive), fetched only when its
+        # file differs: mpv's url here has nothing listening, so fetching it again would fail
+        $ffSrc = Join-Path $ib 'ffsrc'
+        New-Item -ItemType Directory -Force $ffSrc | Out-Null
+        Set-Content -LiteralPath (Join-Path $ffSrc 'ffmpeg.exe') 'stand-in ffmpeg.exe' -NoNewline
+        $ffArchive = Join-Path $ib 'ffmpeg-x86_64-v3-git-abc1234.7z'
+        Push-Location $ffSrc
+        try { $null = & $sevenZip a -t7z $ffArchive * 2>&1 } finally { Pop-Location }
+        $ffWant = (Get-FileHash (Join-Path $ffSrc 'ffmpeg.exe') -Algorithm SHA256).Hash.ToLower()
+        function Get-FfPin([string]$Sha = (Get-FileHash $ffArchive -Algorithm SHA256).Hash.ToLower(), [string[]]$Files = @('ffmpeg.exe')) {
+            $map = [ordered]@{}
+            foreach ($f in $Files) { $map[$f] = $ffWant }
+            [ordered]@{
+                asset = Split-Path -Leaf $ffArchive; url = 'http://127.0.0.1:9/nothing-listens-here-either.7z'
+                sha256 = $Sha; files = $map
+            }
+        }
+        function Test-Ffmpeg([string]$Root) {
+            $f = Join-Path $Root 'ffmpeg.exe'
+            (Test-Path $f) -and (Get-FileHash $f -Algorithm SHA256).Hash.ToLower() -eq $ffWant
+        }
+        $ffJson = Join-Path $ib 'with-ffmpeg.json'
+        Write-StandInJson $ffJson @{ ffmpeg_archive = (Get-FfPin) }
+        $ffBadJson = Join-Path $ib 'ffmpeg-bad-sha.json'
+        Write-StandInJson $ffBadJson @{ ffmpeg_archive = (Get-FfPin ('0' * 64)) }
+        $r = Invoke-Installer pwsh $root $ffBadJson @('-FfmpegArchive', $ffArchive)
+        Test-Check $t '... an ffmpeg archive that is not the pinned one installs nothing' (
+            $r.Code -eq 1 -and $r.Out -match 'does not match' -and -not (Test-Path (Join-Path $root 'ffmpeg.exe')) -and (Test-Installed $root)) $r.Out
+        $twiceJson = Join-Path $ib 'ffmpeg-twice.json'
+        Write-StandInJson $twiceJson @{ ffmpeg_archive = (Get-FfPin -Files 'ffmpeg.exe', 'mpv.exe') }
+        $r = Invoke-Installer pwsh $root $twiceJson @('-FfmpegArchive', $ffArchive)
+        Test-Check $t '... a pin that names a file in both archives is refused' ($r.Code -eq 1 -and $r.Out -match 'two archives') $r.Out
+        $r = Invoke-Installer pwsh $root $ffJson @('-FfmpegArchive', $ffArchive)
+        Test-Check $t "... a pin with ffmpeg_archive adds ffmpeg.exe from its own archive, without fetching mpv's again" (
+            $r.Code -eq 0 -and (Test-Installed $root) -and (Test-Ffmpeg $root)) $r.Out
+        $r = Invoke-Installer pwsh $root $ffJson @('-Check')
+        Test-Check $t '... -Check then finds mpv and ffmpeg installed' ($r.Code -eq 0 -and $r.Out -match 'with ffmpeg is installed') $r.Out
+        # a track being saved runs this folder's ffmpeg.exe, which cannot be replaced meanwhile
+        $ffRun = Open-StandInMpv $root 'ffmpeg.exe'
+        try { $r = Invoke-Installer pwsh $root $ffJson @('-FfmpegArchive', $ffArchive) }
+        finally { Close-StandInMpv $ffRun }
+        Test-Check $t "... refuses while this folder's ffmpeg.exe runs (a save)" ($r.Code -eq 1 -and $r.Out -match 'ffmpeg \(pid') $r.Out
+        $r = Invoke-Installer pwsh $root $ffJson @('-FfmpegArchive', $ffArchive)
+        Test-Check $t '... and replaces it once that ended' ($r.Code -eq 0 -and (Test-Ffmpeg $root)) $r.Out
         # updater.bat runs it with Windows PowerShell 5.1 when pwsh is not installed
         $ps51 = Get-Command powershell.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object Source
         if ($ps51) {
             $root51 = Join-Path $ib 'root51'
             New-Item -ItemType Directory $root51 | Out-Null
-            $r = Invoke-Installer $ps51 $root51 $json @('-Archive', $archive)
-            Test-Check $t '... in Windows PowerShell 5.1 too' ($r.Code -eq 0 -and (Test-Installed $root51)) $r.Out
+            $r = Invoke-Installer $ps51 $root51 $ffJson @('-Archive', $archive, '-FfmpegArchive', $ffArchive)
+            Test-Check $t '... in Windows PowerShell 5.1 too (mpv and ffmpeg)' ($r.Code -eq 0 -and (Test-Installed $root51) -and (Test-Ffmpeg $root51)) $r.Out
         }
         Remove-Item $ib -Recurse -Force -ErrorAction SilentlyContinue
     }
@@ -2247,6 +2306,17 @@ function Initialize-TestRoot {
     if (-not $cur -or $cur.Length -ne $item.Length -or $cur.LastWriteTimeUtc -ne $item.LastWriteTimeUtc) {
         Copy-Item $item.FullName $exe -Force
     }
+    # ffmpeg.exe next to it, as updater.bat installs it (scripts look there first); with none
+    # next to the mpv under test (an install not updated since), none here either
+    $ffItem = Get-Item (Join-Path $item.DirectoryName 'ffmpeg.exe') -ErrorAction SilentlyContinue
+    $ffExe = Join-Path $root 'ffmpeg.exe'
+    if ($ffItem) {
+        $cur = Get-Item $ffExe -ErrorAction SilentlyContinue
+        if (-not $cur -or $cur.Length -ne $ffItem.Length -or $cur.LastWriteTimeUtc -ne $ffItem.LastWriteTimeUtc) {
+            Copy-Item $ffItem.FullName $ffExe -Force
+        }
+    }
+    else { Remove-Item -LiteralPath $ffExe -Force -ErrorAction SilentlyContinue }
     # fresh config copy every run; no caches, no state (nor the shader capture
     # log and learned cases an older config left behind, the watch history, downloaded
     # subtitles, or a damaged state file kept aside: they hold real viewing)
@@ -2527,11 +2597,14 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
         Set-Content -LiteralPath $talkSrt -Encoding utf8 -Value ($cues -join "`n")
     }
     # The same lines as a track inside the clip. Muxing a subtitle track needs
-    # ffmpeg (mpv's encoder writes none); without it the test skips that part.
+    # ffmpeg (mpv's encoder writes none): the one next to mpv.exe, else one on PATH;
+    # without either the test skips that part.
     $embedded = Join-Path $m 'sync-embedded/talk.mkv'
-    if (-not (Test-Path -LiteralPath $embedded) -and (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+    $ff = Join-Path (Split-Path -Parent $Exe) 'ffmpeg.exe'
+    if (-not (Test-Path -LiteralPath $ff)) { $ff = Get-Command ffmpeg -ErrorAction SilentlyContinue | Select-Object -First 1 | ForEach-Object Source }
+    if (-not (Test-Path -LiteralPath $embedded) -and $ff) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $embedded) | Out-Null
-        & ffmpeg -v error -y -i $talk -i $talkSrt -map 0 -map 1 -c copy -c:s srt $embedded
+        & $ff -v error -y -i $talk -i $talkSrt -map 0 -map 1 -c copy -c:s srt $embedded
     }
     Initialize-Clip $Exe (Join-Path $m 'fs-movie/film#fs-content=movie&fs-id=0f0f0f0f0f0f0f0f.mkv') 320x180 20
     # an HDR10 clip (10-bit HEVC, bt.2020, PQ) for mpv.conf's [hdr-target-peak]:

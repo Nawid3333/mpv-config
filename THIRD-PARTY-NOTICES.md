@@ -20,8 +20,10 @@ license texts are in `LICENSES/`.
 | `portable_config/Scripts/shader-cache/clips/*.mp4` | 12-frame cuts of [Jellyfin's test videos](https://repo.jellyfin.org/test-videos/), courtesy of Gnattu | CC BY-SA 4.0. The cuts are shared under the same license (`clips/README.txt`) |
 
 **Not in this repository:** mpv itself (shinchiro's Windows builds of
-[mpv](https://mpv.io/), GPL-2.0-or-later) and [yt-dlp](https://github.com/yt-dlp/yt-dlp)
-(Unlicense). `updater.bat` downloads them from their own releases and checks them.
+[mpv](https://mpv.io/), GPL-2.0-or-later), `ffmpeg.exe` (shinchiro's build of
+[FFmpeg](https://ffmpeg.org/) from the same release, built with `--enable-gpl --enable-version3`:
+GPL-3.0-or-later) and [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense). `updater.bat`
+downloads them from their own releases and checks them.
 
 ## Where the shaders come from
 

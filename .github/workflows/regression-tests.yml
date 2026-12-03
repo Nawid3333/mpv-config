@@ -198,12 +198,15 @@ jobs:
             Write-Output "::warning title=Pinned mpv build unavailable::$($build.tag) could not be downloaded - testing the latest $($build.arch) build instead."
             $dir = Join-Path $env:RUNNER_TEMP 'mpv-download'
             New-Item -ItemType Directory -Force $dir | Out-Null
-            gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-$($build.arch)-*-git-*.7z" --dir $dir
+            gh release download --repo shinchiro/mpv-winbuild-cmake --pattern "mpv-$($build.arch)-*-git-*.7z" --pattern "ffmpeg-$($build.arch)-git-*.7z" --dir $dir
             if ($LASTEXITCODE) { throw 'could not download any mpv build' }
-            $archive = (Get-ChildItem $dir -Filter *.7z | Select-Object -First 1).FullName
+            $archive = (Get-ChildItem $dir -Filter 'mpv-*.7z' | Select-Object -First 1).FullName
             7z e -y "-o$bin" $archive mpv.exe | Out-Null
             if ($LASTEXITCODE) { throw "7z failed ($LASTEXITCODE)" }
-            Write-Output "Testing $(Split-Path -Leaf $archive)"
+            $ffArchive = (Get-ChildItem $dir -Filter 'ffmpeg-*.7z' | Select-Object -First 1).FullName
+            7z e -y "-o$bin" $ffArchive ffmpeg.exe | Out-Null
+            if ($LASTEXITCODE) { throw "7z failed on the ffmpeg archive ($LASTEXITCODE)" }
+            Write-Output "Testing $(Split-Path -Leaf $archive) with $(Split-Path -Leaf $ffArchive)"
           }
           elseif ($rc -ne 0) {
             throw "install-mpv.ps1 failed (exit $rc)"

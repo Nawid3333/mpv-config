@@ -1,8 +1,9 @@
 # mpv's own files and yt-dlp.exe (2026-10-03): not kept in git. mpv-build.json
 # pins the build (CI moves the pin), installer/install-mpv.ps1 - run by
 # updater.bat - installs it; updater.bat also keeps yt-dlp.exe current.
-# The list is mpv-build.json's upstream_files; a build that ships a file not
-# covered here is refused by mpv-auto-update.yml until it is added.
+# The list is mpv-build.json's upstream_files and ffmpeg_archive's files; a
+# build that ships a file not covered here is refused by mpv-auto-update.yml
+# until it is added.
 /mpv.exe
 /mpv.com
 /d3dcompiler_43.dll
@@ -14,6 +15,7 @@
 /mpv-register.bat
 /mpv-unregister.bat
 /mpv/
+/ffmpeg.exe
 /yt-dlp.exe
 # what an install or download cut short leaves next to them: install-mpv.ps1
 # copies each file in through <name>.new, update.ps1 downloads yt-dlp.exe to

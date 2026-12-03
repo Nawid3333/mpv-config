@@ -21,5 +21,13 @@
     "mpv.com": "85886aeef4ddee1c3c610a69a53761f6f310ef4ab8638c07601e24046a1cb084",
     "mpv.exe": "f3b9a74349ff1c96e82e04aaaba5f5e500eb8ef0e76fb4050cb578849fb2698f",
     "mpv/fonts.conf": "ccb1a61f4b42a150ca9935c164697bd32174a848205f6bc261c22bc56abe47a1"
+  },
+  "ffmpeg_archive": {
+    "asset": "ffmpeg-x86_64-v3-git-baa68e68b.7z",
+    "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261105/ffmpeg-x86_64-v3-git-baa68e68b.7z",
+    "sha256": "50463f8f5a535009f43162b627f4c8084a4ba3586f3452b7804fbf139ac4a4bf",
+    "files": {
+      "ffmpeg.exe": "4fea149b1f79c6035591295ae42a88a0eb2d7ccc5479359dc7245e5c0a84e8da"
+    }
   }
 }
