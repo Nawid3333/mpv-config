@@ -240,8 +240,10 @@ function create_select_tracklist_type_menu_opener(opts)
 		local first_item_index = #items + 1
 		local active_index = nil
 		local disabled_item = nil
-		local track_actions = nil
-		local track_external_actions = {}
+		-- Local change: every track, the file's own and an added one's, gets "Save to file" (track-save/main.lua)
+		local save_action = { name = 'save', icon = 'download', label = t('Save to file') }
+		local track_actions = { save_action }
+		local track_external_actions = { save_action }
 
 		if snd then
 			local action = {
@@ -249,7 +251,7 @@ function create_select_tracklist_type_menu_opener(opts)
 				icon = snd.icon,
 				label = t('Use as secondary') .. ' (shift+enter/click)',
 			}
-			track_actions = { action }
+			table.insert(track_actions, action)
 			table.insert(track_external_actions, action)
 		end
 		table.insert(track_external_actions, { name = 'reload', icon = 'refresh', label = t('Reload') .. ' (f5)' })
@@ -347,6 +349,9 @@ function create_select_tracklist_type_menu_opener(opts)
 				if snd.enable_prop then
 					mp.commandv('set', snd.enable_prop, 'yes')
 				end
+			elseif event.action == 'save' then
+				-- Local change: the track goes to a file of its own (track-save/main.lua)
+				mp.commandv('script-message-to', 'track_save', 'save', opts.type, tostring(event.value))
 			elseif event.action == 'reload' then
 				reload(event.value)
 			elseif event.action == 'remove' then

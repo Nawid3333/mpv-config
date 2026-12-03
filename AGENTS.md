@@ -169,13 +169,15 @@ no size and mpv ends the file; a static check refuses `--window-minimized`); fil
 | `subtitle-sync.lua` | `t`: the sync timeline (audio loudness + subtitle lines, drag to shift) |
 | `subtitle-toggle.lua`, `title-bar.lua` | `c` smart subtitles; black Windows title bar (DWM) |
 | `subtitle-cleanup.lua` | at each start, deletes the subtitles uosc downloaded for a stream (`~~/subtitles`, which mpv never loads again) once they are older than a week |
+| `track-save/` | the track menus' download icon: one track of what plays, copied as it is to `Downloads\<name>.<video\|audio\|subs>[.<lang>].<ext>` (Matroska; subtitles SRT/ASS/VTT/SUP) for the menus' Load into another video; ffmpeg.exe `-map 0:<ff-index> -c copy`, else (an mpv-only source, ffmpeg failing, none) a hidden mpv's `--stream-record` for audio and video; one at a time, a queue, a banner with progress (click: stop; "Saved": Explorer) |
 | `single-instance.lua` | takes mpv-single.exe's hand-off (`open replace\|append`); while a file plays, a replace waits: banners "Play here" / "Add to queue" (with `queue/`) / "Play in a new window" (15 s; a new mpv that plays in front: launcher `--new-window`; no click = into the queue where its banner shows, else nothing) |
 | `uosc/`, `thumbfast.lua`, `autoload.lua` | vendored (uosc 5.13.0, current) |
 
 **uosc local changes**, marked `Local change` in its code, re-applied after every uosc
 update - uosc is updated in this repository, never by its own updater, which would
 replace the folder and drop them (a static check guards each): managed buttons take a `menu_command`
-(right-click); `user-data/uosc/bottom-ui` and `user-data/uosc/ui-scale` are
+(right-click); every track in the Subtitles, Audio and Video menus has a "Save to file" action (download icon,
+`lib/menus.lua`, track-save); `user-data/uosc/bottom-ui` and `user-data/uosc/ui-scale` are
 published; the timeline shows a second (real-time) remaining time only when it
 differs and hatches the buffer for streams only, a stream played from FastStream's
 helper's playlist files counting as one (faststream-fragment.lua; thumbfast takes it for a
