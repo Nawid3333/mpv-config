@@ -307,7 +307,10 @@ local function load_subs()
 	local ffmpeg = find_ffmpeg()
 	if not ffmpeg then
 		-- the hint: updater.bat installs the pinned ffmpeg.exe there (an install not updated since has none)
-		go_live(key, 'no ffmpeg: lines appear as they are read · updater.bat puts ffmpeg.exe next to mpv.exe to read them all')
+		go_live(
+			key,
+			'no ffmpeg: lines appear as they are read · updater.bat puts ffmpeg.exe next to mpv.exe to read them all'
+		)
 		return
 	end
 	local job
