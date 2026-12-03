@@ -3,6 +3,9 @@
 -- audio track and a German SRT track: each saved file is read back with ffmpeg, so a save of the wrong track, of more
 -- than one, or with lost times or language turns this red. Also: the menu's download action, the queue, a name
 -- taken already, a track that is gone, mpv's recorder when there is no ffmpeg or it fails, and a save stopped.
+-- From mpv's buffer (a stream's playing track; buffer_local makes the local file count as one): the same packets as
+-- ffmpeg's copy, a wait for a buffer not whole yet, a download instead when it never will be, a stop while waiting,
+-- an mp4 whose text subtitles Matroska cannot hold.
 local H = dofile(debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$') .. 'lib/harness.lua')
 local utils = require('mp.utils')
 
@@ -64,6 +67,46 @@ local function read(path)
 	local text = f:read('*a')
 	f:close()
 	return text
+end
+
+-- Every packet's MD5 (ffmpeg's framemd5, the data only: not the side data), in file order.
+local function packets(path)
+	local r = mp.command_native({
+		name = 'subprocess',
+		args = { ffmpeg, '-v', 'error', '-i', path, '-map', '0', '-c', 'copy', '-f', 'framemd5', '-' },
+		capture_stdout = true,
+		capture_stderr = true,
+		playback_only = false,
+	})
+	local list = {}
+	for line in (r and r.stdout or ''):gmatch('[^\r\n]+') do
+		local hash = line:match('^%s*%d+,[^,]*,[^,]*,[^,]*,[^,]*,%s*(%x+)')
+		if hash then
+			list[#list + 1] = hash
+		end
+	end
+	return list
+end
+
+-- mpv's buffer: 'whole' (one stretch, the file's start to its end), 'part' or 'none'
+local function buffer_holds()
+	local st = mp.get_property_native('demuxer-cache-state') or {}
+	if st['bof-cached'] and st['eof-cached'] and #(st['seekable-ranges'] or {}) == 1 then
+		return 'whole'
+	end
+	return st['bof-cached'] and 'part' or 'none'
+end
+
+-- the copies of the buffer this mpv left in the temp folder
+local function copies_left()
+	local pid = tostring(mp.get_property_number('pid') or 0)
+	local n = 0
+	for _, name in ipairs(utils.readdir(os.getenv('TEMP') or '', 'files') or {}) do
+		if name:find('mpv-track-save-' .. pid .. '-', 1, true) and name:find('-buffer.', 1, true) then
+			n = n + 1
+		end
+	end
+	return n
 end
 
 -- Sends a save, waits for it to end; the outcome (user-data/track-save/last).
@@ -231,7 +274,209 @@ H.run(function()
 	os.remove(cmd)
 	opt('ffmpeg', '')
 
-	-- 8. stopped: an endless source (only mpv opens av://) - the save runs until stopped, its partial file goes
+	-- 8. from mpv's buffer: the tracks that play come from what mpv holds - the same packets as ffmpeg copied from
+	-- the file (sections 1 and 2), the language put back; a track that does not play is downloaded
+	local ger_by_ffmpeg = packets(utils.join_path(folder, 'Film #1 Gr\195\188sse.audio.ger.mka'))
+	local video_by_ffmpeg = packets(utils.join_path(folder, 'Film #1 Gr\195\188sse.video.mkv'))
+	local cache_secs = mp.get_property('cache-secs')
+	local cache_was = mp.get_property('cache')
+	opt('buffer_local', 'yes')
+	mp.set_property('cache', 'yes')
+	-- the tracks chosen before the file opens: a track switched to while it plays is in mpv's buffer only from then on
+	-- (measured: the buffer's one stretch then starts there), never whole
+	local function open_box(path)
+		mp.set_property('aid', path and '1' or '2')
+		mp.set_property('sid', '1')
+		H.load(path or box)
+		mp.set_property_native('pause', true)
+	end
+	open_box()
+	H.expect("mpv's buffer holds the whole file", buffer_holds, 'whole', nil, 10)
+	last = save('audio', 2)
+	streams, duration = probe(last.file or '')
+	H.check(
+		'audio 2 from the buffer: one FLAC 48 kHz stereo stream, its language put back',
+		last.ok
+			and last.backend == 'buffer'
+			and #streams == 1
+			and streams[1].codec == 'flac'
+			and streams[1].rate == 48000
+			and streams[1].lang == 'ger',
+		utils.to_string({ last, streams })
+	)
+	H.eq('... the whole of it', duration, 8, 0.3)
+	local got = packets(last.file or '')
+	H.check(
+		'... the same packets as ffmpeg copied from the file',
+		#ger_by_ffmpeg > 300 and table.concat(got, ' ') == table.concat(ger_by_ffmpeg, ' '),
+		#got .. ' packets, ffmpeg ' .. #ger_by_ffmpeg
+	)
+	last = save('video', 1)
+	got = packets(last.file or '')
+	H.check(
+		'video 1 from the buffer: the same packets as ffmpeg copied',
+		last.ok
+			and last.backend == 'buffer'
+			and #got > 100
+			and table.concat(got, ' ') == table.concat(video_by_ffmpeg, ' '),
+		utils.to_string(last) .. ' ' .. #got .. ' packets, ffmpeg ' .. #video_by_ffmpeg
+	)
+	last = save('sub', 1)
+	srt = read(last.file or '')
+	H.check(
+		'subtitles 1 from the buffer: an SRT with its lines at their times',
+		last.backend == 'buffer'
+			and srt:find('00:00:01,000 --> 00:00:02,500', 1, true) ~= nil
+			and srt:find('00:00:03,000 --> 00:00:04,500', 1, true) ~= nil,
+		utils.to_string(last) .. ' ' .. srt
+	)
+	last = save('audio', 1)
+	H.check(
+		'audio 1, which does not play: downloaded by ffmpeg',
+		last.ok and last.backend == 'ffmpeg',
+		utils.to_string(last)
+	)
+	mp.set_property('aid', '1')
+	H.expect('audio 1 switched to: the buffer no longer holds the whole file', buffer_holds, 'none', nil, 5)
+	last = save('audio', 1)
+	H.check(
+		'... so audio 1, playing now, is downloaded by ffmpeg',
+		last.ok and last.backend == 'ffmpeg',
+		utils.to_string(last)
+	)
+	H.eq('... no copy of the buffer left in the temp folder', copies_left(), 0)
+
+	-- 9. a buffer not whole yet (mpv reads 1 s ahead here): the save waits for it and copies it once whole; stopped
+	-- while it waits, nothing is written; a buffer mpv stops filling (buffer_idle) is downloaded instead
+	opt('buffer_idle', '60')
+	mp.set_property('cache-secs', '1')
+	open_box()
+	H.expect('mpv reads only 1 s ahead', buffer_holds, 'part', nil, 10)
+	before = done()
+	mp.commandv('script-message-to', 'track_save', 'save', 'audio', '2')
+	H.expect('the save waits for the buffer', function()
+		return (state().saving or {}).phase or 'none'
+	end, 'waiting', nil, 5)
+	mp.set_property('cache-secs', cache_secs)
+	H.wait_until(function()
+		return done() > before
+	end, 20)
+	last = state().last or {}
+	H.check(
+		'... and takes the track from it once mpv holds it whole',
+		last.ok and last.backend == 'buffer',
+		utils.to_string(last)
+	)
+	mp.set_property('cache-secs', '1')
+	open_box()
+	H.expect('mpv reads only 1 s ahead again', buffer_holds, 'part', nil, 10)
+	count = #files()
+	before = done()
+	mp.commandv('script-message-to', 'track_save', 'save', 'audio', '2')
+	H.expect('a save waits again', function()
+		return (state().saving or {}).phase or 'none'
+	end, 'waiting', nil, 5)
+	mp.commandv('script-message-to', 'track_save', 'cancel')
+	H.wait_until(function()
+		return done() > before
+	end, 5)
+	last = state().last or {}
+	H.check('... cancel stops it', last.ok == false and last.error == 'stopped', utils.to_string(last))
+	H.eq('... nothing written', #files(), count)
+	opt('buffer_idle', '1')
+	last = save('audio', 2)
+	H.check(
+		'a buffer mpv stopped filling: downloaded by ffmpeg instead',
+		last.ok and last.backend == 'ffmpeg',
+		utils.to_string(last)
+	)
+	-- buffers that will never be whole are not waited for (buffer_idle 60 would make a wait show)
+	opt('buffer_idle', '60')
+	local function quick_download(label)
+		-- a save still waiting from the check before would answer this one's wait
+		H.expect(label .. ': no save running before', function()
+			return state().saving == nil
+		end, true, nil, 2)
+		local t0 = mp.get_time()
+		last = save('audio', 2, 30)
+		H.check(
+			label .. ': downloaded by ffmpeg at once',
+			last.ok and last.backend == 'ffmpeg' and mp.get_time() - t0 < 10,
+			string.format('%s after %.1f s', utils.to_string(last), mp.get_time() - t0)
+		)
+	end
+	mp.commandv('seek', '6', 'absolute')
+	H.expect('a seek past the buffer: two stretches', function()
+		return #((mp.get_property_native('demuxer-cache-state') or {})['seekable-ranges'] or {})
+	end, 2, nil, 5)
+	quick_download('... the gap is never filled')
+	open_box()
+	H.expect('mpv reads only 1 s ahead once more', buffer_holds, 'part', nil, 10)
+	mp.set_property_native('user-data/stream-buffer', { storage = 'ram', mode = 'window', reason = 'off' })
+	quick_download('stream-buffer.lua keeps only a window')
+	mp.set_property_native(
+		'user-data/stream-buffer',
+		{ storage = 'ram', mode = 'predownload', cap = 1000, downloaded = 500000 }
+	)
+	quick_download('stream-buffer.lua keeps 1000 bytes, the file is larger')
+	mp.set_property('cache-secs', cache_secs)
+	opt('buffer_idle', '5')
+	open_box()
+	H.expect("mpv's buffer holds the whole file again", buffer_holds, 'whole', nil, 10)
+	opt('free_space_mb', '0')
+	quick_download('no room for the copy in the temp folder')
+	opt('free_space_mb', '-1')
+	mp.set_property('sid', 'no')
+	mp.set_property('sid', '1')
+	last = save('sub', 1)
+	H.check(
+		'subtitles switched on after the start: downloaded by ffmpeg',
+		last.ok and last.backend == 'ffmpeg',
+		utils.to_string(last)
+	)
+
+	-- 10. an mp4 with its text subtitles on: mpv's copy goes into mp4's own container (Matroska cannot hold them)
+	local mp4 = utils.join_path(folder, 'textsubs.mp4')
+	mp.command_native({
+		name = 'subprocess',
+		args = {
+			ffmpeg,
+			'-v',
+			'error',
+			'-y',
+			'-i',
+			box,
+			'-map',
+			'0:v',
+			'-map',
+			'0:a:0',
+			'-map',
+			'0:s',
+			'-c',
+			'copy',
+			'-c:s',
+			'mov_text',
+			mp4,
+		},
+		playback_only = false,
+	})
+	open_box(mp4)
+	H.expect("mpv's buffer holds the whole mp4", buffer_holds, 'whole', nil, 10)
+	H.check(
+		'... its text subtitles are on',
+		(mp.get_property_native('current-tracks/sub') or {}).codec == 'mov_text',
+		mp.get_property('current-tracks/sub/codec')
+	)
+	last = save('audio', 1)
+	H.check('the mp4 audio from the buffer all the same', last.ok and last.backend == 'buffer', utils.to_string(last))
+	H.eq('... the whole of it', select(2, probe(last.file or '')), 8, 0.3)
+	opt('buffer_local', 'no')
+	mp.set_property('aid', 'auto')
+	mp.set_property('sid', 'auto')
+	mp.set_property('cache', cache_was)
+	os.remove(mp4)
+
+	-- 11. stopped: an endless source (only mpv opens av://) - the save runs until stopped, its partial file goes
 	H.load('av://lavfi:sine=frequency=440,arealtime')
 	before = done()
 	mp.commandv('script-message-to', 'track_save', 'save', 'audio', '1')

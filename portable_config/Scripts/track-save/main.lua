@@ -10,6 +10,16 @@
 -- (--stream-record): audio and video only, because mpv's recorder writes subtitle tracks at the wrong times. Its file
 -- carries the language in its name only (<name>.audio.<lang>.mka, which mpv reads back as the track's language).
 --
+-- A stream's track that plays comes from mpv's own buffer instead, once that holds the whole file: mpv downloaded it
+-- already (stream-buffer.lua keeps whole videos), and downloading it again was slow - a muxed stream's audio needs all
+-- of its video, over one connection (measured: a 1 h 46 min film's audio 4 min from VOE, 21 min from a 4K mp4). mpv's
+-- `dump-cache` copies the buffer (the tracks that play) to a temp file, ffmpeg takes the one track out of that. Until
+-- the buffer is whole the save waits for mpv's own download; one that will never be whole (mpv keeps only part of it,
+-- a seek left a gap, stream-buffer.lua keeps a window or less than the file, the track or the file changes, mpv stops
+-- filling it) is downloaded as above. The copy holds mpv's packets unchanged
+-- (compared byte for byte) but neither tags nor the stream's first timestamp: the language comes back from mpv's
+-- track list, and the times start at 0 - 23 ms later for an mp4's AAC, whose encoder delay note the copy drops.
+--
 -- One save at a time, the others wait in a queue. A banner shows the running one with its progress; a click on it
 -- stops it (the partial file goes). A click on the "Saved" banner shows the file in Explorer. The files go to the
 -- Downloads folder (script-opts/track_save.conf `folder` for another), never over an existing file.
@@ -25,6 +35,10 @@ local banner_click = dofile(mp.command_native({ 'expand-path', '~~/script-module
 local o = {
 	ffmpeg = '', -- empty: ffmpeg.exe next to mpv.exe, else ffmpeg on PATH
 	folder = '', -- where saved tracks go; empty: the Windows Downloads folder
+	from_buffer = true, -- a stream's track that plays comes from mpv's buffer once that holds the whole file
+	buffer_local = false, -- tests: a local file's track comes from the buffer too
+	buffer_idle = 5, -- seconds an unfinished buffer may stand still, mpv not filling it, before it is downloaded instead
+	free_space_mb = -1, -- tests: the temp drive's free space in MB (-1: as Windows says)
 }
 
 local ffmpeg_exe = nil -- nil = not looked for yet, false = none
@@ -39,6 +53,42 @@ local BANNER = 'track-save'
 local QUEUE_MAX = 8
 local KIND_WORD = { video = 'video', audio = 'audio', sub = 'subtitles' }
 local KIND_NAME = { video = 'video', audio = 'audio', sub = 'subs' }
+local KIND_LETTER = { video = 'v', audio = 'a', sub = 's' } -- ffmpeg's stream specifier
+-- a buffer that does not grow for this long (mpv still trying) is not waited for any more
+local BUFFER_STALL = 60
+-- what the copy of the buffer leaves free on the temp drive at least: stream-buffer.lua stops putting the buffer on
+-- disk below this, and the copy must not push it there
+local LOW_DISK = 2e9
+local TEMP = os.getenv('TEMP') or os.getenv('TMP')
+
+-- Free bytes on the drive of `dir` (LuaJIT FFI; Windows), or nil - as stream-buffer.lua reads them.
+local ffi_ok, ffi = pcall(require, 'ffi')
+---@type (fun(dir: string, avail: any, total: any, free: any): integer)|nil
+local free_space_fn = nil
+if ffi_ok and ffi.os == 'Windows' then
+	pcall(function()
+		ffi.cdef([[
+			int GetDiskFreeSpaceExA(const char *dir, uint64_t *avail, uint64_t *total, uint64_t *free);
+		]])
+		free_space_fn = ffi.load('kernel32').GetDiskFreeSpaceExA
+	end)
+end
+local function free_space(dir)
+	if o.free_space_mb >= 0 then
+		return o.free_space_mb * 1024 * 1024
+	end
+	-- the drive's root: always plain ASCII, whatever the user folder is called
+	local root = type(dir) == 'string' and dir:match('^(%a:[/\\])')
+	if not (free_space_fn and root) then
+		return nil
+	end
+	local avail = ffi.new('uint64_t[1]')
+	local ok, res = pcall(free_space_fn, root, avail, nil, nil)
+	if not ok or res == 0 then
+		return nil
+	end
+	return tonumber(avail[0])
+end
 
 -- Subtitles keep their own format where it is a file of its own; mp4's text (mov_text) becomes SRT text, the rest
 -- Matroska. Audio and video always go into Matroska, which takes every codec and its language tag.
@@ -82,6 +132,11 @@ local done_count = 0
 local poll_timer = nil
 local click -- the banner's click (banner-click.lua)
 local click_timer = nil -- ends the "Saved" banner's click with it
+local file_serial = 0 -- counts the files mpv starts: a save from the buffer belongs to one of them
+local job_count = 0 -- numbers the saves: each its own temp files
+-- the subtitle tracks that play since the file started (`sub` ids): mpv's buffer state does not cover subtitles, so
+-- one switched on later may hold only the lines from then on
+local subs_from_start = {}
 
 local function publish()
 	local waiting = {}
@@ -93,6 +148,7 @@ local function publish()
 			kind = running.kind,
 			id = running.id,
 			backend = running.backend,
+			phase = running.phase,
 			file = running.final,
 			progress = running.progress,
 		} or nil,
@@ -441,11 +497,21 @@ local function show_running()
 	if not job or not job.final then
 		return
 	end
-	local pos = read_position(job.progress_file)
-	local size = file_size(job.tmp)
-	local fraction = (pos and job.duration and job.duration > 0) and math.min(1, pos / job.duration) or nil
+	local fraction, size
+	if job.phase == 'waiting' then
+		fraction = job.wait_fraction -- how much of the file mpv's buffer holds
+	else
+		local pos = read_position(job.progress_file)
+		fraction = (pos and job.duration and job.duration > 0) and math.min(1, pos / job.duration) or nil
+		size = file_size(job.tmp)
+	end
 	job.progress = fraction
 	local parts = { basename(job.final) }
+	if job.phase == 'waiting' then
+		parts[#parts + 1] = 'waiting for mpv to download it'
+	elseif job.phase == 'copying' then
+		parts[#parts + 1] = "from mpv's buffer"
+	end
 	if fraction then
 		parts[#parts + 1] = string.format('%d %%', math.floor(fraction * 100))
 	end
@@ -463,7 +529,7 @@ end
 -- tried again every 0.5 s until gone, for 10 s at most.
 local function remove_files(job, retry)
 	local left = false
-	for _, path in ipairs({ job.tmp, job.progress_file }) do
+	for _, path in ipairs({ job.tmp, job.progress_file, job.dump }) do
 		if path and exists(path) then
 			os.remove(path)
 			left = left or exists(path)
@@ -474,6 +540,24 @@ local function remove_files(job, retry)
 			remove_files(job, retry - 1)
 		end)
 	end
+end
+
+-- The buffer's temp copy (as large as the buffer): deleted, and again every 0.5 s (10 s at most) while something
+-- still holds it.
+local function drop_copy(job)
+	local path = job.dump
+	job.dump = nil
+	local function try(left)
+		if path and exists(path) then
+			os.remove(path)
+			if exists(path) and left > 0 then
+				mp.add_timeout(0.5, function()
+					try(left - 1)
+				end)
+			end
+		end
+	end
+	try(20)
 end
 
 local function finish(job, ok, why)
@@ -498,6 +582,7 @@ local function finish(job, ok, why)
 			end
 		end
 		os.remove(job.progress_file)
+		drop_copy(job)
 		if renamed then
 			job.final = final
 			last = { ok = true, kind = job.kind, id = job.id, file = final, backend = job.backend }
@@ -516,10 +601,14 @@ local function finish(job, ok, why)
 		else
 			why = 'could not name it in ' .. job.folder .. ' (the copy is ' .. job.tmp .. ')'
 			ok = false
+			job.keep_tmp = true -- where the message says
 		end
 	end
 	if not ok then
-		if why ~= 'stopped' then
+		if job.keep_tmp then
+			drop_copy(job)
+		elseif why ~= 'stopped' then
+			drop_copy(job)
 			remove_files(job)
 		end
 		last = { ok = false, kind = job.kind, id = job.id, error = why, backend = job.backend }
@@ -569,9 +658,295 @@ local function on_exit(job, success, res, err)
 	finish(job, false, why)
 end
 
+-- The buffer cannot give the track (it will never hold the whole file, another file plays, mpv or ffmpeg could not
+-- copy it): it is downloaded as if there were no buffer.
+local function from_download(job, why)
+	msg.info('not from the buffer: ' .. track_label(job) .. ': ' .. why)
+	if poll_timer then
+		poll_timer:kill()
+		poll_timer = nil
+	end
+	drop_copy(job)
+	remove_files(job)
+	job.phase = nil
+	if not job.download then
+		finish(job, false, job.download_why)
+		return
+	end
+	job.backend = job.download
+	run(job)
+end
+
+local function track_plays(job)
+	for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+		if t.type == job.kind and t.id == job.id then
+			return t.selected
+		end
+	end
+	return false
+end
+
+-- The track's place among its kind in mpv's copy: the copy holds the tracks that play, in the file's order.
+local function copy_index(job)
+	local playing = {}
+	for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+		if t.type == job.kind and t.selected and not t.external and t['ff-index'] ~= nil then
+			playing[#playing + 1] = t
+		end
+	end
+	table.sort(playing, function(a, b)
+		return a['ff-index'] < b['ff-index']
+	end)
+	for i, t in ipairs(playing) do
+		if t.id == job.id then
+			return i - 1
+		end
+	end
+	return nil
+end
+
+local function take_from_copy(job)
+	local exe = find_ffmpeg()
+	if not exe then
+		from_download(job, 'no ffmpeg')
+		return
+	end
+	job.phase = 'taking'
+	local a =
+		{ exe, '-hide_banner', '-nostdin', '-nostats', '-loglevel', 'error', '-y', '-progress', job.progress_file }
+	local function add(...)
+		for _, v in ipairs({ ... }) do
+			a[#a + 1] = v
+		end
+	end
+	add('-i', job.dump, '-map', '0:' .. KIND_LETTER[job.kind] .. ':' .. job.copy_index, '-map_chapters', '-1')
+	add('-c', 'copy')
+	if job.format.codec then
+		add('-c:s', job.format.codec)
+	end
+	-- the copy has no tags: the language, the title and the default and forced flags as mpv's track list has them
+	if job.lang then
+		add('-metadata:s:0', 'language=' .. job.lang)
+	end
+	if job.title then
+		add('-metadata:s:0', 'title=' .. job.title)
+	end
+	local flags = {}
+	if job.default then
+		flags[#flags + 1] = 'default'
+	end
+	if job.forced then
+		flags[#flags + 1] = 'forced'
+	end
+	add('-disposition:0', #flags > 0 and table.concat(flags, '+') or '0')
+	add('-f', job.format.muxer, job.tmp)
+	msg.verbose('taking the track from the copy: ' .. utils.to_string(a))
+	job.async = mp.command_native_async({
+		name = 'subprocess',
+		args = a,
+		capture_stdout = false,
+		capture_stderr = true,
+		playback_only = false,
+	}, function(success, res, err)
+		if job ~= running then
+			return
+		end
+		job.async = nil
+		if job.stopped then
+			remove_files(job, 20)
+			finish(job, false, 'stopped')
+			return
+		end
+		if not (success and res and res.status == 0 and (file_size(job.tmp) or 0) > 0) then
+			local why = (res and res.stderr or ''):gsub('%s+$', ''):match('([^\r\n]*)$') or ''
+			from_download(job, 'ffmpeg could not take it from the copy: ' .. (why ~= '' and why or tostring(err)))
+			return
+		end
+		-- audio and video run to the file's end; one that stops early is not the whole track
+		if job.kind ~= 'sub' and job.duration and job.duration > 0 then
+			local pos = read_position(job.progress_file) or 0
+			if pos < job.duration - math.max(2, job.duration * 0.01) then
+				from_download(job, string.format('the copy holds %.0f of its %.0f s', pos, job.duration))
+				return
+			end
+		end
+		finish(job, true)
+	end)
+end
+
+-- mpv's buffer holds the whole file: copied to a temp file (the tracks that play; mpv answers nothing meanwhile,
+-- about 1 s per GB measured), then ffmpeg takes the track out of it.
+local function copy_buffer(job, range, st)
+	job.copy_index = copy_index(job)
+	if not job.copy_index then
+		from_download(job, 'its track is not in the buffer')
+		return
+	end
+	-- the copy is as large as the buffer (its RAM part, and its disk part, which counts in the RAM part as metadata
+	-- only): never so large that the temp drive, where the buffer's disk part grows too, runs short
+	local size = (st['total-bytes'] or 0) + (st['file-cache-bytes'] or 0)
+	local free = free_space(TEMP)
+	if free and free - size < LOW_DISK then
+		from_download(
+			job,
+			string.format('a copy of %s would leave less than 2 GB free in %s', format_size(size), tostring(TEMP))
+		)
+		return
+	end
+	-- Matroska takes nearly every codec but not mp4's text subtitles (measured: the copy failed with them on), which
+	-- mp4 takes; the copy holds every track that plays, the subtitles too
+	local ext = '.mkv'
+	for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+		if t.selected and t.codec == 'mov_text' then
+			ext = '.mp4'
+		end
+	end
+	job.phase = 'copying'
+	job.dump = job.progress_file:gsub('%.txt$', '') .. '-buffer' .. ext
+	show_running()
+	-- from before the first packet to well past the last: an end inside the buffer leaves out the packets after it
+	-- (measured: the last two audio packets)
+	local from, to = math.floor(range.start) - 1, math.ceil(range['end']) + 3600
+	job.async = mp.command_native_async({ 'dump-cache', from, to, job.dump }, function(ok, _, err)
+		if job ~= running then
+			return
+		end
+		job.async = nil
+		if job.stopped then
+			remove_files(job, 20)
+			finish(job, false, 'stopped')
+			return
+		end
+		if job.file_serial ~= file_serial then
+			from_download(job, 'another file started while mpv copied its buffer')
+			return
+		end
+		if not ok or (file_size(job.dump) or 0) == 0 then
+			from_download(job, 'mpv could not copy its buffer (' .. tostring(err) .. ')')
+			return
+		end
+		take_from_copy(job)
+	end)
+end
+
+-- While the save waits for the buffer: copy it once it holds the whole file, download instead once it never will.
+local function buffer_tick(job)
+	if job ~= running or job.phase ~= 'waiting' then
+		return
+	end
+	if job.file_serial ~= file_serial then
+		from_download(job, 'another file plays now')
+		return
+	end
+	if not track_plays(job) then
+		from_download(job, 'its track does not play any more')
+		return
+	end
+	local st = mp.get_property_native('demuxer-cache-state')
+	st = type(st) == 'table' and st or {}
+	local ranges = {}
+	for i, r in ipairs(st['seekable-ranges'] or {}) do
+		ranges[i] = r
+	end
+	table.sort(ranges, function(a, b)
+		return a.start < b.start
+	end)
+	-- whole: one stretch from the file's start to its end (a track switched on later starts later: not whole)
+	if st['bof-cached'] and st['eof-cached'] and #ranges == 1 then
+		copy_buffer(job, ranges[1], st)
+		return
+	end
+	local now = mp.get_time()
+	local duration = mp.get_property_number('duration') or job.duration
+	if duration > job.duration + 1 then
+		from_download(job, 'a live stream: it grows')
+		return
+	end
+	-- nothing in a buffer yet: right after the start, or mpv keeps none (its cache off)
+	if #ranges == 0 then
+		job.empty_since = job.empty_since or now
+		if now - job.empty_since >= 2 then
+			from_download(job, 'mpv keeps no buffer of it')
+		end
+		return
+	end
+	-- bof-cached is the lowest stretch's (mpv's manual)
+	if not st['bof-cached'] then
+		from_download(job, "mpv's buffer does not hold its start")
+		return
+	end
+	-- mpv joins two stretches only when its reading reaches the next one: reading in a stretch after a gap (a seek
+	-- past the buffer) never fills that gap
+	local reader = st['reader-pts']
+	if reader and #ranges > 1 then
+		for i = 2, #ranges do
+			if reader >= ranges[i].start - 0.5 and reader <= ranges[i]['end'] + 0.5 then
+				from_download(job, 'a seek left a gap in the buffer that mpv does not fill')
+				return
+			end
+		end
+	end
+	-- stream-buffer.lua's buffer: only a window of the stream (predownload off, live, the size limit reached), or a
+	-- predownload up to a size limit that this stream will pass - never whole
+	local sb = mp.get_property_native('user-data/stream-buffer')
+	if type(sb) == 'table' and sb.storage and sb.storage ~= 'local' then
+		if sb.mode == 'window' then
+			from_download(job, 'mpv keeps only a window of it (' .. tostring(sb.reason) .. ')')
+			return
+		end
+		local held = (st['cache-end'] or 0) - ranges[1].start
+		local cap = tonumber(sb.cap) or -1
+		if cap > 0 and duration > 0 and held >= duration * 0.02 and (tonumber(sb.downloaded) or 0) > 0 then
+			local whole = sb.downloaded / (held / duration)
+			if whole > cap then
+				from_download(
+					job,
+					string.format('about %s, more than mpv keeps (%s)', format_size(whole), format_size(cap))
+				)
+				return
+			end
+		end
+	end
+	local cache_end = st['cache-end'] or 0
+	if not job.wait_end or cache_end > job.wait_end then
+		job.wait_end, job.grew_at = cache_end, now
+	end
+	local still = now - job.grew_at
+	if (still >= o.buffer_idle and mp.get_property_bool('demuxer-cache-idle')) or still >= BUFFER_STALL then
+		from_download(job, 'mpv stopped filling its buffer')
+		return
+	end
+	local start = ranges[1] and ranges[1].start or 0
+	job.wait_fraction = (duration and duration > 0) and math.max(0, math.min(1, (cache_end - start) / duration)) or nil
+end
+
+local function run_buffer(job)
+	job.phase = 'waiting'
+	job.wait_end, job.grew_at, job.empty_since = nil, nil, nil
+	if poll_timer then
+		poll_timer:kill()
+	end
+	poll_timer = mp.add_periodic_timer(0.5, function()
+		buffer_tick(job)
+		if job == running and job.phase then
+			show_running()
+		end
+	end)
+	click.hold()
+	click.watch()
+	buffer_tick(job)
+	if job == running and job.phase then
+		show_running()
+	end
+end
+
 run = function(job)
 	running = job
 	job.stopped = false
+	if job.backend == 'buffer' then
+		run_buffer(job)
+		return
+	end
 	local args = job.backend == 'ffmpeg' and ffmpeg_args(job, find_ffmpeg()) or mpv_args(job)
 	msg.verbose('saving with ' .. job.backend .. ': ' .. utils.to_string(args))
 	job.async = mp.command_native_async({
@@ -615,9 +990,10 @@ local function start(job)
 			return
 		end
 		job.tmp = partial_of(job.final)
+		job_count = job_count + 1
 		job.progress_file = utils.join_path(
-			os.getenv('TEMP') or folder,
-			string.format('mpv-track-save-%d-%d.txt', mp.get_property_number('pid') or 0, done_count + #queue + 1)
+			TEMP or folder,
+			string.format('mpv-track-save-%d-%d.txt', mp.get_property_number('pid') or 0, job_count)
 		)
 		run(job)
 	end)
@@ -653,8 +1029,12 @@ local function new_job(kind, id)
 		id = id,
 		lang = track.lang,
 		lang_part = lang_part(track.lang),
+		title = track.title,
+		default = track.default,
+		forced = track.forced,
 		codec = track.codec,
 		ff_index = track['ff-index'],
+		file_serial = file_serial,
 	}
 	job.format = kind == 'audio' and { ext = 'mka', muxer = 'matroska' }
 		or kind == 'video' and { ext = 'mkv', muxer = 'matroska' }
@@ -694,15 +1074,36 @@ local function new_job(kind, id)
 	job.base = job.base or sanitize(mp.get_property('media-title'))
 	network_options(job)
 	job.key = table.concat({ job.source, kind, tostring(job.ff_index or job.local_id) }, '|')
+	-- downloaded: by ffmpeg, else by a hidden mpv's recorder (audio and video only)
 	if mpv_only(job.source) or not find_ffmpeg() or job.ff_index == nil then
 		if kind == 'sub' then
-			return nil,
-				find_ffmpeg() and 'this subtitle track cannot be copied from its source'
-					or 'saving subtitles needs ffmpeg.exe next to mpv.exe: run updater.bat'
+			job.download_why = find_ffmpeg() and 'this subtitle track cannot be copied from its source'
+				or 'saving subtitles needs ffmpeg.exe next to mpv.exe: run updater.bat'
+		else
+			job.download = 'mpv'
 		end
-		job.backend = 'mpv'
 	else
-		job.backend = 'ffmpeg'
+		job.download = 'ffmpeg'
+	end
+	-- from mpv's buffer: a stream's own track that plays (a local file is read faster than its buffer is copied;
+	-- a FastStream playlist file in the temp folder is a stream), of a known length (an endless one is never whole).
+	-- Closed captions (no ff-index) are no track of the file mpv could copy.
+	local stream = not is_local(path) or path:lower():match('%.m3u8?$')
+	if
+		o.from_buffer
+		and (stream or o.buffer_local)
+		and not track.external
+		and track.selected
+		and (kind ~= 'sub' or subs_from_start[id])
+		and job.ff_index ~= nil
+		and job.duration
+		and find_ffmpeg()
+	then
+		job.backend = 'buffer'
+	elseif job.download then
+		job.backend = job.download
+	else
+		return nil, job.download_why
 	end
 	return job
 end
@@ -721,6 +1122,8 @@ local function save(kind, id)
 	end
 	local job, why = new_job(kind, id)
 	if not job then
+		-- refused at once: done too (the tests wait for `done`)
+		done_count = done_count + 1
 		last = { ok = false, kind = kind, id = id, error = why }
 		banner('Not saved: ' .. KIND_WORD[kind] .. ' ' .. id, why, 6)
 		publish()
@@ -757,10 +1160,62 @@ local function stop(all)
 		job.stopped = true
 		if job.async then
 			mp.abort_async_command(job.async)
+		elseif job.phase == 'waiting' then
+			-- waiting for the buffer: nothing written yet
+			finish(job, false, 'stopped')
+			return
 		end
 	end
 	publish()
 end
+
+mp.register_event('start-file', function()
+	file_serial = file_serial + 1
+	subs_from_start = {}
+end)
+
+-- The subtitle tracks that play when the file starts; one switched off leaves the set (switched on again later, it
+-- holds only the lines from then on).
+mp.register_event('file-loaded', function()
+	subs_from_start = {}
+	for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+		if t.type == 'sub' and t.selected then
+			subs_from_start[t.id] = true
+		end
+	end
+end)
+local function subs_changed()
+	for id in pairs(subs_from_start) do
+		local plays = false
+		for _, t in ipairs(mp.get_property_native('track-list') or {}) do
+			if t.type == 'sub' and t.id == id then
+				plays = t.selected
+			end
+		end
+		if not plays then
+			subs_from_start[id] = nil
+		end
+	end
+end
+mp.observe_property('sid', 'native', subs_changed)
+mp.observe_property('secondary-sid', 'native', subs_changed)
+
+-- Copies of the buffer an mpv left when it ended mid-save (a crash, a kill): as large as the buffer, so they go.
+-- A copy is written within seconds: one an hour old belongs to no running save.
+mp.add_timeout(10, function()
+	if not TEMP then
+		return
+	end
+	for _, name in ipairs(utils.readdir(TEMP, 'files') or {}) do
+		if name:match('^mpv%-track%-save%-%d+%-%d+%-buffer%.%w+$') then
+			local path = utils.join_path(TEMP, name)
+			local info = utils.file_info(path)
+			if info and info.mtime and os.time() - info.mtime > 3600 then
+				os.remove(path)
+			end
+		end
+	end
+end)
 
 click = banner_click.new('track-save-banner', { save = BANNER }, function()
 	if running then
@@ -790,10 +1245,15 @@ mp.register_event('shutdown', function()
 	job.stopped = true
 	mp.abort_async_command(job.async)
 	remove_files(job)
-	if (job.tmp and exists(job.tmp)) or (job.progress_file and exists(job.progress_file)) then
+	local left = false
+	for _, path in ipairs({ job.tmp, job.progress_file, job.dump }) do
+		left = left or exists(path)
+	end
+	if left then
 		local env = utils.get_env_list()
 		env[#env + 1] = 'TRACK_SAVE_PARTIAL=' .. (job.tmp or '')
 		env[#env + 1] = 'TRACK_SAVE_PROGRESS=' .. (job.progress_file or '')
+		env[#env + 1] = 'TRACK_SAVE_COPY=' .. (job.dump or '')
 		mp.command_native({
 			name = 'subprocess',
 			args = {
@@ -801,7 +1261,7 @@ mp.register_event('shutdown', function()
 				'-NoProfile',
 				'-NonInteractive',
 				'-Command',
-				'Start-Sleep -Seconds 2; foreach ($p in $env:TRACK_SAVE_PARTIAL, $env:TRACK_SAVE_PROGRESS) '
+				'Start-Sleep -Seconds 2; foreach ($p in $env:TRACK_SAVE_PARTIAL, $env:TRACK_SAVE_PROGRESS, $env:TRACK_SAVE_COPY) '
 					.. '{ if ($p) { Remove-Item -LiteralPath $p -Force -ErrorAction SilentlyContinue } }',
 			},
 			env = env,
