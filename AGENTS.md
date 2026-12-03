@@ -93,8 +93,10 @@ SHA-256, which the static tier checks against the file). Never write `//!` insid
 shader, comments included: libplacebo ends the block there.
 
 **The mpv build is pinned, not committed.** `mpv-build.json` names one of
-shinchiro's builds (url, sha256, every file's SHA-256); `installer/install-mpv.ps1`
-makes a folder match it; `updater.bat` (= `installer/update.ps1`) does `git pull`
+shinchiro's builds (url, sha256, every file's SHA-256), and `ffmpeg_archive` the same
+release's `ffmpeg.exe`, the FFmpeg revision mpv's libraries are (CI refuses any other;
+scripts run it next to mpv.exe, the suite copies it there too); `installer/install-mpv.ps1`
+makes a folder match it, fetching only an archive whose files differ; `updater.bat` (= `installer/update.ps1`) does `git pull`
 (or `sync-config.ps1` for a one-click install), install-mpv, `yt-dlp -U`, and
 refreshes a FastStream helper the one-click install set up, and one installed by hand for this
 mpv when it is older than FastStream's release (on its own Node.js; never a downgrade).

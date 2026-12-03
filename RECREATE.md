@@ -29,7 +29,7 @@ re-created by the scripts in `installer/`.
 | `tests/` | Regression suite: `pwsh tests/run-tests.ps1` (see `tests/README.md`) |
 | `installer/warm-shader-cache.ps1` | Runs that warm-up on request, hidden, progress in the terminal (mpv also runs it by itself in the background whenever the cache is stale) |
 | `doc/manual.txt` | The text of the mpv build's `doc/manual.pdf`, for grepping. Its first line names the build it came from; section 5 says how to make it again |
-| `mpv-build.json` | Which shinchiro mpv build this setup uses (tag, download URL, SHA-256 of the archive and of every file in it). A daily CI job offers each new build that passes the regression tests as one pull request (`mpv-update`); nothing moves the pin by itself |
+| `mpv-build.json` | Which shinchiro mpv build this setup uses (tag, download URL, SHA-256 of the archive and of every file in it), and the `ffmpeg.exe` from the same release (`ffmpeg_archive`, the FFmpeg revision mpv is built with). A daily CI job offers each new build that passes the regression tests as one pull request (`mpv-update`); nothing moves the pin by itself |
 | `updater.bat`, `installer/update.ps1`, `installer/install-mpv.ps1` | Ours: `updater.bat` brings the config up to date (`git pull` in a clone), installs the pinned mpv build and keeps yt-dlp current |
 | `install.bat`, `installer/setup.ps1`, `installer/sync-config.ps1`, `installer/install-faststream.ps1`, `uninstall.bat`, `installer/uninstall.ps1` | Ours (2026-10-09): the one-click install for a PC without git - the config as GitHub's ZIP into `%LOCALAPPDATA%\Programs\mpv` (no admin), mpv, yt-dlp, the FastStream helper with a private Node.js, the add-on opened in Firefox, "Open with" + Start menu; `updater.bat` then updates such a folder through `sync-config.ps1` instead of `git pull`. README.md "Install" is the user-facing description, AGENTS.md the behaviour |
 
@@ -39,7 +39,7 @@ re-created by the scripts in `installer/`.
 |---|---|---|
 | Shader cache `portable_config/cache/` | no: auto-generated (gitignored) | mpv: the startup check warms it in the background after the first video starts (~8 s, once) |
 | `speed.json`, `stream-resume.json`, `movie-sharpness.json`, `settings.json`, `upscale.json`, `welcome.json` in `portable_config/` | no: personal and per-PC state (gitignored) | the scripts, as you use mpv |
-| mpv's own files: `mpv.exe`, `mpv.com`, `d3dcompiler_43.dll`, `doc/manual.pdf`, `doc/mpbindings.png`, `mpv-register.bat` / `mpv-unregister.bat`, `installer/mpv-install.bat` / `mpv-uninstall.bat` / `mpv-icon.ico`, `mpv/fonts.conf` | no (gitignored, since 2026-10-03): `mpv-build.json` pins the build | `updater.bat` (installer\install-mpv.ps1): downloads the pinned archive, checks every file's SHA-256 |
+| mpv's own files: `mpv.exe`, `mpv.com`, `d3dcompiler_43.dll`, `doc/manual.pdf`, `doc/mpbindings.png`, `mpv-register.bat` / `mpv-unregister.bat`, `installer/mpv-install.bat` / `mpv-uninstall.bat` / `mpv-icon.ico`, `mpv/fonts.conf`; and `ffmpeg.exe` (shinchiro's, same release) | no (gitignored, since 2026-10-03; ffmpeg.exe since 2026-12-03): `mpv-build.json` pins the build | `updater.bat` (installer\install-mpv.ps1): downloads each pinned archive whose files differ, checks every file's SHA-256 |
 | `yt-dlp.exe` | no (gitignored, since 2026-10-03) | `updater.bat`: `yt-dlp -U`, or a fresh download checked against GitHub's SHA-256. For YouTube's challenges it needs Node.js on PATH (mpv.conf `ytdl-raw-options`; no Deno) |
 
 > `d3dcompiler_43.dll` is only used by mpv's D3D11/ANGLE render path, which
@@ -68,9 +68,9 @@ re-created by the scripts in `installer/`.
 #    - Git (with Git LFS)  - uosc's ziggy-windows.exe, fonts, 7z\7zr.exe and mpv-single.exe are LFS
 #    - PowerShell 7 (pwsh) on PATH - the regression suite and warm-shader-cache.ps1 need it
 #      (updater.bat also runs in Windows PowerShell 5.1)
-#    - ffmpeg on PATH (the validation test; and the sync tool (t) uses it to list
-#      the lines of a subtitle track INSIDE a video - without it that row fills
-#      in as playback reads the lines; playback itself never needs it)
+#    - (no ffmpeg needed: updater.bat puts the pinned ffmpeg.exe next to mpv.exe;
+#      the sync tool (t) uses it to list the lines of a subtitle track INSIDE a
+#      video, and the suite to make its fixtures; playback itself never needs it)
 #    - AMD GPU with Vulkan driver (RX 9070 XT here), latest Adrenalin
 
 # 1) Clone the repo AS the mpv folder (portable layout: mpv.exe and portable_config\

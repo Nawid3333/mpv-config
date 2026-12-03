@@ -171,8 +171,8 @@ top right.
   `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/Nawid3333/mpv-config/main/installer/setup.ps1))) -InstallDir D:\mpv -NoFastStream`
   (also `-NoFileTypes`, `-NoShortcuts`).
 
-ffmpeg on `PATH` is optional; the sync tool uses it to read subtitle tracks
-inside a video.
+The install puts shinchiro's `ffmpeg.exe` (the same release and FFmpeg version as
+mpv) next to `mpv.exe`; the sync tool uses it to read subtitle tracks inside a video.
 
 ### With Git (to change the config yourself)
 

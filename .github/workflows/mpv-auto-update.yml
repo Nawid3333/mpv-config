@@ -24,6 +24,9 @@ name: mpv auto-update
 #     and refuse a build that ships a file this repo keeps itself
 #     (portable_config, .github, tests, ...) or one .gitignore does not cover
 #     (it would show up as a new file in the mpv folder after the install).
+#     The release's ffmpeg-<arch>-git-<hash>.7z is pinned with it (ffmpeg.exe,
+#     next to mpv.exe), checked the same way; its hash must be the FFmpeg
+#     revision mpv.exe names, or the build is refused.
 #  4. commit the new mpv-build.json - and nothing else - on branch `mpv/<tag>`
 #     and run regression-tests.yml there (a push by this workflow's own token
 #     starts no workflow, so it is dispatched - FastStream's workaround). The
@@ -238,6 +241,162 @@ jobs:
           if [ "$upstream_ci" != "$upstream_out" ]; then upstream_failed=${upstream_out#*$'\t'}; fi
           echo "mpv's own CI on $upstream_sha: $upstream_ci${upstream_failed:+ ($upstream_failed)}."
 
+          # --- fetch_build: download, digest-check, extract, read, pin ffmpeg.exe ----
+          # The real run calls it once the build is to be tried; a pull request's dry run
+          # calls it too, so the download and every check below run before a change to
+          # them reaches main (nothing is pushed: it only writes into RUNNER_TEMP).
+          fetch_build() {
+            # --- download, digest-check, extract ----------------------------------
+            # ubuntu-latest ships 7-Zip; the fallback catches an image change
+            # (the repo's own 7z/7zr.exe is a Windows exe, useless here).
+            command -v 7z > /dev/null || { echo 'Installing p7zip-full...'; sudo apt-get install -y --no-install-recommends p7zip-full > /dev/null; }
+            command -v strings > /dev/null   # binutils; part of the runner image
+            rm -rf "$RUNNER_TEMP/x"
+            mkdir -p "$RUNNER_TEMP/x"
+            gh release download "$latest" --repo "$UPSTREAM" --pattern "$asset" --dir "$RUNNER_TEMP/x"
+            got=$(sha256sum "$RUNNER_TEMP/x/$asset" | cut -d' ' -f1)
+            if [ "$got" != "${digest#sha256:}" ]; then
+              echo "$asset: sha256 $got does not match GitHub's $digest." >&2
+              exit 1
+            fi
+            extract="$RUNNER_TEMP/x/all"
+            mkdir -p "$extract"
+            7z x -y "-o$extract" "$RUNNER_TEMP/x/$asset" > /dev/null
+            if ! [ -f "$extract/mpv.exe" ]; then
+              echo "$asset does not contain mpv.exe." >&2
+              exit 1
+            fi
+            # shinchiro's own updater is not part of the build this repo installs:
+            # its updater.bat runs installer/update.ps1 (git pull + install-mpv.ps1).
+            mapfile -t build_files < <(cd "$extract" && find . -type f | sed 's|^\./||' |
+              grep -vxE 'updater\.bat|installer/updater\.ps1' | sort)
+            if [ "${#build_files[@]}" -eq 0 ]; then
+              echo "No files inside $asset." >&2
+              exit 1
+            fi
+            # The header's promise, enforced: a pinned build never installs over this
+            # repo's own config, workflows, hooks or tests, whatever the archive holds
+            # (install-mpv.ps1 refuses such a json as well).
+            not_ignored=()
+            for f in "${build_files[@]}"; do
+              case $f in
+                portable_config/* | .github/* | .githooks/* | tests/* | lua-api/* | *..*)
+                  echo "$asset ships $f, which only a person changes here: not pinned." >&2
+                  exit 1
+                  ;;
+              esac
+              git check-ignore -q --no-index -- "$f" || not_ignored+=("$f")
+            done
+            if [ "${#not_ignored[@]}" -gt 0 ]; then
+              echo "$asset ships files .gitignore does not cover: ${not_ignored[*]}" >&2
+              echo "They would show up as new files in the mpv folder after the install. Add them to .gitignore (on main), then run this again." >&2
+              exit 1
+            fi
+            # Version strings for the json, read out of the binary: the runner
+            # cannot execute a Windows exe (that is what regression-tests.yml
+            # does with the installed one); a value that cannot be read refuses
+            # the run rather than writing a half-known json.
+            version=$(printf '%s' "$asset" | sed -n 's/^mpv-'"$arch"'-[0-9]\{8\}-git-\([0-9a-f]\{6,\}\)\.7z$/\1/p')
+            mpv_version=$(strings -a "$extract/mpv.exe" | grep -oaE 'mpv v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-g[0-9a-f]+' | head -n1 || true)
+            mpv_version=${mpv_version#mpv }
+            # libplacebo keeps the whole value 'v7.374.0 (v7.360.0-148-g1937bee-dirty)'.
+            # The binary carries that exact literal (the 'libplacebo version:' line
+            # is a printf format string); the bare vX.Y.Z form is the fallback
+            # when a build ships without the parenthetical. Any major from 7 on;
+            # mpv's own v0.x never matches.
+            libplacebo=$(strings -a "$extract/mpv.exe" | grep -oaE 'v([7-9]|[1-9][0-9])\.[0-9]+\.[0-9]+ \([^)]+\)' | head -n1 || true)
+            if [ -z "$libplacebo" ]; then
+              libplacebo=$(strings -a "$extract/mpv.exe" | grep -oaE 'v([7-9]|[1-9][0-9])\.[0-9]+\.[0-9]+' | head -n1 || true)
+            fi
+            # ffmpeg: the binary carries the bare 'N-<rev>-g<hash>' literal.
+            ffmpeg=$(strings -a "$extract/mpv.exe" | grep -oaE 'N-[0-9]+-g[0-9a-f]+' | head -n1 || true)
+            echo "New build: mpv ${mpv_version:-?} git ${version:-?} libplacebo ${libplacebo:-?} ffmpeg ${ffmpeg:-?}"
+            if [ -z "$version" ] || [ -z "$mpv_version" ] || [ -z "$libplacebo" ] || [ -z "$ffmpeg" ]; then
+              echo "Could not read the version strings out of $asset; not writing a half-known mpv-build.json." >&2
+              exit 1
+            fi
+
+            # --- ffmpeg.exe from the same release ---------------------------------
+            # Scripts run it next to mpv.exe (saving a track, a subtitle track's lines):
+            # the build of the FFmpeg revision mpv's own libraries are, which its asset's
+            # git hash names (either hash may be the longer one).
+            jq --arg a "$arch" '[.assets[] | select(.name | test("^ffmpeg-" + $a + "-git-[0-9a-f]+[.]7z$"))]' \
+              "$RUNNER_TEMP/latest.json" > "$RUNNER_TEMP/ffasset.json"
+            if [ "$(jq length "$RUNNER_TEMP/ffasset.json")" != 1 ]; then
+              echo "Release $latest does not carry exactly one ffmpeg-$arch-git-<hash>.7z asset. Its assets:" >&2
+              jq -r '.assets[].name' "$RUNNER_TEMP/latest.json" >&2
+              exit 1
+            fi
+            ffasset=$(jq -r '.[0].name' "$RUNNER_TEMP/ffasset.json")
+            ffurl=$(jq -r '.[0].browser_download_url' "$RUNNER_TEMP/ffasset.json")
+            ffdigest=$(jq -r '.[0].digest // ""' "$RUNNER_TEMP/ffasset.json")
+            ffhash=${ffasset##*-git-}
+            ffhash=${ffhash%.7z}
+            ffrev=${ffmpeg##*-g}
+            case "$ffrev" in "$ffhash"*) ;; *)
+              case "$ffhash" in "$ffrev"*) ;; *)
+                echo "$ffasset is not the FFmpeg mpv.exe is built with ($ffmpeg)." >&2
+                exit 1
+                ;;
+              esac
+              ;;
+            esac
+            if ! [[ $ffdigest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "$ffasset has no SHA-256 digest (digest: '$ffdigest')." >&2
+              exit 1
+            fi
+            gh release download "$latest" --repo "$UPSTREAM" --pattern "$ffasset" --dir "$RUNNER_TEMP/x"
+            ffgot=$(sha256sum "$RUNNER_TEMP/x/$ffasset" | cut -d' ' -f1)
+            if [ "$ffgot" != "${ffdigest#sha256:}" ]; then
+              echo "$ffasset: sha256 $ffgot does not match GitHub's $ffdigest." >&2
+              exit 1
+            fi
+            ffextract="$RUNNER_TEMP/x/ffmpeg"
+            mkdir -p "$ffextract"
+            7z x -y "-o$ffextract" "$RUNNER_TEMP/x/$ffasset" > /dev/null
+            if ! [ -f "$ffextract/ffmpeg.exe" ]; then
+              echo "$ffasset does not contain ffmpeg.exe." >&2
+              exit 1
+            fi
+            # only ffmpeg.exe is pinned (and installed), whatever else the archive holds
+            git check-ignore -q --no-index -- ffmpeg.exe || {
+              echo ".gitignore does not cover ffmpeg.exe. Add it (on main), then run this again." >&2
+              exit 1
+            }
+            ffsha=$(sha256sum "$ffextract/ffmpeg.exe" | cut -d' ' -f1)
+            echo "ffmpeg.exe: $ffasset"
+          }
+          write_json() {
+            printf '{\n'
+            printf '  "tag": "%s",\n' "$latest"
+            printf '  "arch": "%s",\n' "$arch"
+            printf '  "asset": "%s",\n' "$asset"
+            printf '  "url": "%s",\n' "$asseturl"
+            printf '  "sha256": "%s",\n' "$got"
+            printf '  "mpv_version": "%s",\n' "$mpv_version"
+            printf '  "git": "%s",\n' "$version"
+            printf '  "libplacebo": "%s",\n' "$libplacebo"
+            printf '  "ffmpeg": "%s",\n' "$ffmpeg"
+            printf '  "verified": "%s",\n' "$(date -u +%F)"
+            printf '  "upstream_files": {\n'
+            local total=${#build_files[@]} i=0 comma sha
+            for f in "${build_files[@]}"; do
+              i=$((i + 1))
+              comma=''; [ "$i" -lt "$total" ] && comma=,
+              sha=$(sha256sum "$extract/$f" | cut -d' ' -f1)
+              printf '    "%s": "%s"%s\n' "$f" "$sha" "$comma"
+            done
+            printf '  },\n'
+            printf '  "ffmpeg_archive": {\n'
+            printf '    "asset": "%s",\n' "$ffasset"
+            printf '    "url": "%s",\n' "$ffurl"
+            printf '    "sha256": "%s",\n' "$ffgot"
+            printf '    "files": {\n'
+            printf '      "ffmpeg.exe": "%s"\n' "$ffsha"
+            printf '    }\n'
+            printf '  }\n}\n'
+          }
+
           # --- dry run: everything read, nothing done --------------------------
           if [ "$EVENT" = pull_request ]; then
             echo 'Dry run: nothing is pushed, started or reported.'
@@ -258,6 +417,11 @@ jobs:
               echo "Would move mpv-build.json to $latest ($asset) on $branch, dispatch regression-tests.yml there, and offer it on a pull request from $PR_BRANCH if the suite passes."
             fi
             if [ -n "$issue" ]; then echo "Open failure issue: #$issue."; fi
+            # the download and every check a real run makes, and the pin it would write
+            fetch_build
+            write_json > "$RUNNER_TEMP/mpv-build.json"
+            echo "The mpv-build.json a real run would write for $latest:"
+            cat "$RUNNER_TEMP/mpv-build.json"
             exit 0
           fi
 
@@ -320,101 +484,12 @@ jobs:
             exit 0
           fi
 
-          # --- download, digest-check, extract ----------------------------------
-          # ubuntu-latest ships 7-Zip; the fallback catches an image change
-          # (the repo's own 7z/7zr.exe is a Windows exe, useless here).
-          command -v 7z > /dev/null || { echo 'Installing p7zip-full...'; sudo apt-get install -y --no-install-recommends p7zip-full > /dev/null; }
-          command -v strings > /dev/null   # binutils; part of the runner image
-          rm -rf "$RUNNER_TEMP/x"
-          mkdir -p "$RUNNER_TEMP/x"
-          gh release download "$latest" --repo "$UPSTREAM" --pattern "$asset" --dir "$RUNNER_TEMP/x"
-          got=$(sha256sum "$RUNNER_TEMP/x/$asset" | cut -d' ' -f1)
-          if [ "$got" != "${digest#sha256:}" ]; then
-            echo "$asset: sha256 $got does not match GitHub's $digest." >&2
-            exit 1
-          fi
-          extract="$RUNNER_TEMP/x/all"
-          mkdir -p "$extract"
-          7z x -y "-o$extract" "$RUNNER_TEMP/x/$asset" > /dev/null
-          if ! [ -f "$extract/mpv.exe" ]; then
-            echo "$asset does not contain mpv.exe." >&2
-            exit 1
-          fi
-          # shinchiro's own updater is not part of the build this repo installs:
-          # its updater.bat runs installer/update.ps1 (git pull + install-mpv.ps1).
-          mapfile -t build_files < <(cd "$extract" && find . -type f | sed 's|^\./||' |
-            grep -vxE 'updater\.bat|installer/updater\.ps1' | sort)
-          if [ "${#build_files[@]}" -eq 0 ]; then
-            echo "No files inside $asset." >&2
-            exit 1
-          fi
-          # The header's promise, enforced: a pinned build never installs over this
-          # repo's own config, workflows, hooks or tests, whatever the archive holds
-          # (install-mpv.ps1 refuses such a json as well).
-          not_ignored=()
-          for f in "${build_files[@]}"; do
-            case $f in
-              portable_config/* | .github/* | .githooks/* | tests/* | lua-api/* | *..*)
-                echo "$asset ships $f, which only a person changes here: not pinned." >&2
-                exit 1
-                ;;
-            esac
-            git check-ignore -q --no-index -- "$f" || not_ignored+=("$f")
-          done
-          if [ "${#not_ignored[@]}" -gt 0 ]; then
-            echo "$asset ships files .gitignore does not cover: ${not_ignored[*]}" >&2
-            echo "They would show up as new files in the mpv folder after the install. Add them to .gitignore (on main), then run this again." >&2
-            exit 1
-          fi
-          # Version strings for the json, read out of the binary: the runner
-          # cannot execute a Windows exe (that is what regression-tests.yml
-          # does with the installed one); a value that cannot be read refuses
-          # the run rather than writing a half-known json.
-          version=$(printf '%s' "$asset" | sed -n 's/^mpv-'"$arch"'-[0-9]\{8\}-git-\([0-9a-f]\{6,\}\)\.7z$/\1/p')
-          mpv_version=$(strings -a "$extract/mpv.exe" | grep -oaE 'mpv v[0-9]+\.[0-9]+\.[0-9]+-[0-9]+-g[0-9a-f]+' | head -n1 || true)
-          mpv_version=${mpv_version#mpv }
-          # libplacebo keeps the whole value 'v7.374.0 (v7.360.0-148-g1937bee-dirty)'.
-          # The binary carries that exact literal (the 'libplacebo version:' line
-          # is a printf format string); the bare vX.Y.Z form is the fallback
-          # when a build ships without the parenthetical. Any major from 7 on;
-          # mpv's own v0.x never matches.
-          libplacebo=$(strings -a "$extract/mpv.exe" | grep -oaE 'v([7-9]|[1-9][0-9])\.[0-9]+\.[0-9]+ \([^)]+\)' | head -n1 || true)
-          if [ -z "$libplacebo" ]; then
-            libplacebo=$(strings -a "$extract/mpv.exe" | grep -oaE 'v([7-9]|[1-9][0-9])\.[0-9]+\.[0-9]+' | head -n1 || true)
-          fi
-          # ffmpeg: the binary carries the bare 'N-<rev>-g<hash>' literal.
-          ffmpeg=$(strings -a "$extract/mpv.exe" | grep -oaE 'N-[0-9]+-g[0-9a-f]+' | head -n1 || true)
-          echo "New build: mpv ${mpv_version:-?} git ${version:-?} libplacebo ${libplacebo:-?} ffmpeg ${ffmpeg:-?}"
-          if [ -z "$version" ] || [ -z "$mpv_version" ] || [ -z "$libplacebo" ] || [ -z "$ffmpeg" ]; then
-            echo "Could not read the version strings out of $asset; not writing a half-known mpv-build.json." >&2
-            exit 1
-          fi
+          # --- download, digest-check, extract (fetch_build, above) ---------------
+          fetch_build
 
           # --- the new pin ---------------------------------------------------------
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          write_json() {
-            printf '{\n'
-            printf '  "tag": "%s",\n' "$latest"
-            printf '  "arch": "%s",\n' "$arch"
-            printf '  "asset": "%s",\n' "$asset"
-            printf '  "url": "%s",\n' "$asseturl"
-            printf '  "sha256": "%s",\n' "$got"
-            printf '  "mpv_version": "%s",\n' "$mpv_version"
-            printf '  "git": "%s",\n' "$version"
-            printf '  "libplacebo": "%s",\n' "$libplacebo"
-            printf '  "ffmpeg": "%s",\n' "$ffmpeg"
-            printf '  "verified": "%s",\n' "$(date -u +%F)"
-            printf '  "upstream_files": {\n'
-            local total=${#build_files[@]} i=0 comma sha
-            for f in "${build_files[@]}"; do
-              i=$((i + 1))
-              comma=''; [ "$i" -lt "$total" ] && comma=,
-              sha=$(sha256sum "$extract/$f" | cut -d' ' -f1)
-              printf '    "%s": "%s"%s\n' "$f" "$sha" "$comma"
-            done
-            printf '  }\n}\n'
-          }
           write_json > "$RUNNER_TEMP/mpv-build.json"
           # commit_pin <base ref>: the new json on top of <base>, and nothing else
           commit_pin() {
