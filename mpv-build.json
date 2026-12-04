@@ -1,33 +1,33 @@
 {
-  "tag": "20261105",
+  "tag": "20261204",
   "arch": "x86_64-v3",
-  "asset": "mpv-x86_64-v3-20261105-git-3138fc8eea.7z",
-  "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261105/mpv-x86_64-v3-20261105-git-3138fc8eea.7z",
-  "sha256": "1d73572372f7ffa46f2f30be43a8b1692db13ca90013f2a58d94237dd43f269e",
-  "mpv_version": "v0.42.0-1-g3138fc8ee",
-  "git": "3138fc8eea",
-  "libplacebo": "v7.387.0 (v7.387.0-11-g0e43522-dirty)",
-  "ffmpeg": "N-128420-gbaa68e68b",
-  "verified": "2026-11-05",
+  "asset": "mpv-x86_64-v3-20261204-git-97f1d50712.7z",
+  "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261204/mpv-x86_64-v3-20261204-git-97f1d50712.7z",
+  "sha256": "307a5cfaf07070a2515856bcbf275dda33aaadb0ea021eb2a0f8fe59c3491330",
+  "mpv_version": "v0.42.0-248-g97f1d5071",
+  "git": "97f1d50712",
+  "libplacebo": "v7.403.0 (v7.387.0-208-g40a885d-dirty)",
+  "ffmpeg": "N-129488-g2c28a8c9a",
+  "verified": "2026-12-04",
   "upstream_files": {
     "d3dcompiler_43.dll": "4b074a3976399dc735484f5d43d04b519b7bdee8ac719d9ab8ed6bd4e6be0345",
-    "doc/manual.pdf": "c5d6c3a66fc53d9f94b85b0d8b749f28b558a15589cdf0aa1657660cb65ae9ed",
+    "doc/manual.pdf": "0bf8a86eb81f18288cdd2d2e6d88558658c3a617bc8e603fd8d2c1380502c1bc",
     "doc/mpbindings.png": "d27b24e45be912eb14935c3540147a65ad3be513c3fe444f010ad543ae4cc352",
     "installer/mpv-icon.ico": "c42ee25aeddb88e741cf94fb12867f61edd012cd82ef346e43c5f01c27898434",
     "installer/mpv-install.bat": "906669f7c397d5137fd3e3dde5d78beff27dd0c51edd4b22ef7d27ae578f0436",
     "installer/mpv-uninstall.bat": "5770710c6e39549db0df6a0e88491f862b12d90ae14177968bbf2dbcce60ea27",
     "mpv-register.bat": "e3c354d13bfe4ae2b9bafbd1b7609753c47f78a3a4989b082f34d5a938aa7a09",
     "mpv-unregister.bat": "d40f2f76e00e08287c39c15654e9350831e4418f1bd9619bc8dcff0dfb055e91",
-    "mpv.com": "85886aeef4ddee1c3c610a69a53761f6f310ef4ab8638c07601e24046a1cb084",
-    "mpv.exe": "f3b9a74349ff1c96e82e04aaaba5f5e500eb8ef0e76fb4050cb578849fb2698f",
+    "mpv.com": "6a5fe8f684f68a7866a37bfb70d5ffdd0fb83ad2d76751b7dfe4600c71ad6511",
+    "mpv.exe": "439ea3b76616c108f512c7542f1509331a878c549c7cad6a74add029b5d63606",
     "mpv/fonts.conf": "ccb1a61f4b42a150ca9935c164697bd32174a848205f6bc261c22bc56abe47a1"
   },
   "ffmpeg_archive": {
-    "asset": "ffmpeg-x86_64-v3-git-baa68e68b.7z",
-    "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261105/ffmpeg-x86_64-v3-git-baa68e68b.7z",
-    "sha256": "50463f8f5a535009f43162b627f4c8084a4ba3586f3452b7804fbf139ac4a4bf",
+    "asset": "ffmpeg-x86_64-v3-git-2c28a8c9a.7z",
+    "url": "https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261204/ffmpeg-x86_64-v3-git-2c28a8c9a.7z",
+    "sha256": "c70f4acb4670e9bf9f49eb64186b51b702440601f9ceae355f941c211be3052d",
     "files": {
-      "ffmpeg.exe": "4fea149b1f79c6035591295ae42a88a0eb2d7ccc5479359dc7245e5c0a84e8da"
+      "ffmpeg.exe": "c1c662e2a1d6dec600c7c8f8a8c53a421239f91540f8c9d9c5971bc98eef8231"
     }
   }
 }
