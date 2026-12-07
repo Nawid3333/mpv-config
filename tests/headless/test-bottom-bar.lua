@@ -71,8 +71,14 @@ local function picture()
 	if not H.check("uosc's bar pinned: it shows", H.wait_until(shown, 5)) then
 		return
 	end
-	-- a frame drawn with it
-	H.sleep(0.5)
+	-- bottom-bar.lua publishes once it has handled the shown bar (anything it draws is drawn by then)
+	H.check(
+		'... and bottom-bar.lua has taken it in',
+		H.wait_until(function()
+			return ((mp.get_property_native('user-data/bottom-bar') or {}).visibility or 0) >= 1
+		end, 5)
+	)
+	H.sleep(0.3)
 	local s = shot()
 	if not H.check('screenshot-raw window works', s, 'no screenshot') then
 		return
@@ -84,6 +90,14 @@ local function picture()
 		return
 	end
 	local controls_top = b.controls_top * d.h / b.height
+	-- the UI is in the screenshot: uosc's timeline is solid black (opacity timeline=1), here halfway along, well past
+	-- the position (a second or two into a two-minute clip)
+	local tr, tg, tb = pixel(s, d.w * 0.5, (b.timeline_top * d.h / b.height + d.h) / 2)
+	H.check(
+		"... the screenshot has uosc's UI in it (its black timeline)",
+		math.max(tr, tg, tb) <= 20,
+		string.format('%d,%d,%d', tr, tg, tb)
+	)
 	-- the picture far from any UI: its own colour
 	local r0, g0, b0 = pixel(s, d.w * 0.25, d.h * 0.4)
 	H.check(
