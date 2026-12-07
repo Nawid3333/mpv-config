@@ -230,7 +230,26 @@ H.run(function()
 		H.eq('... and stays open after a choice', mp.get_property_native('user-data/uosc/menu/type'), 'settings-menu')
 		set('hdr_peak', '350')
 		mp.commandv('script-message-to', 'uosc', 'close-menu')
+		-- the ask-where button in the bar: whether a file or stream that comes while one plays is asked about
+		-- (single-instance.lua and faststream-offer.lua read it from settings.json at each use)
+		H.eq('the ask-where button: on in a new install', published('ask_where'), true)
+		H.eq('... and so in settings.json', H.setting('ask_where'), true)
+		mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+		H.expect('... a click switches it off', function()
+			return published('ask_where')
+		end, false)
+		H.expect('... saved in settings.json', function()
+			return H.setting('ask_where')
+		end, false)
+		H.expect('... and a banner says so', function()
+			for _, c in ipairs((mp.get_property_native('user-data/notify') or {}).cards or {}) do
+				if c.id == 'settings' then
+					return c.title
+				end
+			end
+		end, 'Ask where new files play: Off')
 	elseif PHASE == 'restored' then
+		H.eq('a new process keeps the ask-where button off', published('ask_where'), false)
 		H.eq('a new process restores the subtitle languages', mp.get_property('slang'), 'de,en')
 		H.eq('... and the audio languages', mp.get_property('alang'), 'ja,en')
 		H.eq('... not seeded again', published('seeded'), nil)
@@ -254,6 +273,13 @@ H.run(function()
 		local merged = saved() or {}
 		H.eq("... another window's choice saved meanwhile stays", merged.alang, 'fr,en')
 		H.eq('... and the screen it saw', ((merged.screens or {})['1280x720@60'] or {}).hdr_peak, 600)
+		-- the ask-where button switched on in another window meanwhile: a click here goes from there, to off
+		H.write_setting('ask_where', true)
+		mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+		H.expect('the ask-where button switched on in another window: a click here switches it off', function()
+			return H.setting('ask_where')
+		end, false)
+		H.eq('... and shows it off', published('ask_where'), false)
 	elseif PHASE == 'legacy' then
 		H.eq('a PC that ran this config before keeps slang=de,en', mp.get_property('slang'), 'de,en')
 		H.eq('... alang=de,en', mp.get_property('alang'), 'de,en')

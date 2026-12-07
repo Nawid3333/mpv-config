@@ -13,6 +13,7 @@ options.read_options(opts, 'settings')
 local STATE_DIR = mp.command_native({ 'expand-path', '~~state/' })
 local FILE = utils.join_path(STATE_DIR, 'settings.json')
 local statefile = dofile(mp.command_native({ 'expand-path', '~~/script-modules/state-file.lua' }))
+local ask = dofile(mp.command_native({ 'expand-path', '~~/script-modules/ask-where.lua' }))
 -- a damaged settings.json that could not be moved aside: never saved over
 local file_stuck = false
 
@@ -209,6 +210,7 @@ do
 		old_wait = 'auto'
 	end
 	settings.start_wait = valid_wait(src.start_wait) or old_wait or base.start_wait
+	settings.ask_where = ask.of(src)
 	migrated = (old ~= nil and src.ram_budget == nil) or (src.buffer_wait ~= nil and src.start_wait == nil)
 	-- every screen seen: key 'WxH@Hz' -> { label, seen, hdr_peak }
 	settings.screens = {}
@@ -509,6 +511,7 @@ local function publish()
 		ram_budget = settings.ram_budget,
 		ram_recommended = recommended_ram(),
 		start_wait = settings.start_wait,
+		ask_where = settings.ask_where,
 		ram_gb = RAM_GB and math.floor(RAM_GB + 0.5) or nil,
 		seeded = seeded,
 	})
@@ -987,6 +990,7 @@ local function tour_items()
 			items = {
 				info('Play / pause, fullscreen, menu', 'click / double / right'),
 				run('File and stream information', 'i', 'script-binding stats/display-page-1'),
+				info('A file or stream opened while one plays: ask where, or play here', 'route button'),
 				info('Quit and keep the position', 'Ctrl+q'),
 				info('Every key and menu entry', 'Tools > Key bindings'),
 			},
@@ -1070,7 +1074,49 @@ mp.observe_property('user-data/gpu-toggles/quality', 'native', function(_, value
 	end
 end)
 
+-- ---- the ask-where button in uosc's control bar (uosc.conf controls= button:ask_where) ----------
+-- On, a file or stream that comes while one plays is asked about with banners; off, it plays here at once
+-- (single-instance.lua and faststream-offer.lua read the switch at each use: script-modules/ask-where.lua).
+local function ask_where_button()
+	local json = utils.format_json({
+		icon = settings.ask_where and 'alt_route' or 'straight',
+		tooltip = settings.ask_where
+				and 'Ask where new files and streams play: On (click: Off, they play here at once)'
+			or 'Ask where new files and streams play: Off, they play here at once (click: On)',
+		command = { 'script-message-to', 'settings', 'toggle-ask-where' },
+	})
+	if json then
+		mp.commandv('script-message-to', 'uosc', 'set-button', 'ask_where', json)
+	end
+end
+
+-- The switch as settings.json holds it now: another window may have switched it since this one read the file. The
+-- file's value is what save() compares with, so a switch back is written even where this window still had it.
+local function ask_where_sync()
+	local now = ask.asking()
+	if written then
+		written.ask_where = now
+	end
+	if settings.ask_where ~= now then
+		settings.ask_where = now
+		publish()
+		ask_where_button()
+	end
+end
+
 local SETTERS = {
+	ask_where = function(v)
+		v = valid_bool(v)
+		if v == nil then
+			return nil
+		end
+		ask_where_sync()
+		settings.ask_where = v
+		ask_where_button()
+		return 'Ask where new files play: ' .. on_off(v),
+			v and 'banners: play here, add to queue or in a new window'
+				or 'a new file or stream plays here at once, in place of what plays'
+	end,
 	slang = function(v)
 		v = valid_lang(v)
 		if not v then
@@ -1185,6 +1231,19 @@ end
 
 -- script-message-to settings set <key> <value>
 mp.register_script_message('set', set_value)
+
+-- the ask-where button: the other way from what the file holds now
+mp.register_script_message('toggle-ask-where', function()
+	ask_where_sync()
+	set_value('ask_where', settings.ask_where and 'no' or 'yes')
+end)
+
+-- a window brought to the front shows the switch as another window may have left it
+mp.observe_property('focused', 'bool', function(_, focused)
+	if focused then
+		ask_where_sync()
+	end
+end)
 
 -- ---- a value typed in (Custom...) -------------------------------------------------------
 -- '3 GB', '800 MB', '1.5gb', '800' (MB); '' = no limit (FastStream's empty field)
@@ -1401,4 +1460,7 @@ local function settings_button()
 	end
 end
 -- as the other managed buttons: uosc may load after this script
-mp.add_timeout(0.5, settings_button)
+mp.add_timeout(0.5, function()
+	settings_button()
+	ask_where_button()
+end)

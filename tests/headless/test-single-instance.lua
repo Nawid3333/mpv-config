@@ -328,4 +328,43 @@ H.run(function()
 	H.eq('... both right behind what plays', norm(playlist()), norm(before .. ' | ' .. new .. ' | ' .. after))
 	mp.commandv('script-message-to', 'queue', 'clear')
 	H.expect('... (the queue cleared again)', queued, 0)
+
+	-- The bar's ask-where button off (settings.lua), switched in another window: the file is read at each hand-off. A
+	-- file handed over while another plays takes its place at once, with no offer; one opened with it is queued.
+	H.load(after)
+	mp.commandv('seek', '3', 'absolute', 'exact')
+	H.wait_until(function()
+		return #((mp.get_property_native('user-data/notify') or {}).cards or {}) == 0
+	end, 6)
+	H.write_setting('ask_where', false)
+	open('replace', new)
+	H.expect(
+		'the ask-where button off: a file handed over while another plays takes its place at once',
+		path,
+		norm(new)
+	)
+	H.eq('... with no offer', offer(), nil)
+	H.eq('... in place of the old playlist', norm(playlist()), norm(new))
+	open('append', before)
+	H.expect('... one opened with it joins the playlist', function()
+		return norm(playlist())
+	end, norm(new .. ' | ' .. before))
+	H.sleep(0.5)
+	H.check(
+		'... and no banner shows',
+		banner('here') == nil and banner('queue') == nil and banner('window') == nil,
+		require('mp.utils').format_json(mp.get_property_native('user-data/notify'))
+	)
+	-- switched on again with this window's button: settings.lua reads the file first, as the other window left it
+	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+	H.expect('the button here switches it on again', function()
+		return H.setting('ask_where')
+	end, true)
+	H.load(after)
+	mp.commandv('seek', '3', 'absolute', 'exact')
+	open('replace', new)
+	H.check('... and a file handed over while another plays is offered again', H.wait_until(drawn, 5))
+	plays_on('... what plays plays on', after)
+	mp.commandv('script-message-to', 'single_instance', 'choose', 'here')
+	H.expect('... (taken here)', path, norm(new))
 end)

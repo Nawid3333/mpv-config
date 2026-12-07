@@ -210,6 +210,39 @@ function H.key(name, settle)
 	H.sleep(settle or 0.15)
 end
 
+-- settings.json (settings.lua) read and written as another mpv window would: each window reads the file at its start,
+-- so only a script that reads it at use sees such a change. One key written, the rest kept.
+local function settings_file()
+	return mp.command_native({ 'expand-path', '~~state/settings.json' })
+end
+
+function H.setting(key)
+	local file = io.open(settings_file(), 'rb')
+	if not file then
+		return nil
+	end
+	local data = require('mp.utils').parse_json(file:read('*a') or '')
+	file:close()
+	if type(data) ~= 'table' then
+		return nil
+	end
+	return data[key]
+end
+
+function H.write_setting(key, value)
+	local utils = require('mp.utils')
+	local file = io.open(settings_file(), 'rb')
+	local data = file and utils.parse_json(file:read('*a') or '') or nil
+	if file then
+		file:close()
+	end
+	data = type(data) == 'table' and data or {}
+	data[key] = value
+	local out = assert(io.open(settings_file(), 'wb'))
+	out:write(utils.format_json(data))
+	out:close()
+end
+
 -- Test environment passed by the runner.
 H.media = os.getenv('MPV_TEST_MEDIA') or ''
 H.root = os.getenv('MPV_TEST_ROOT') or ''

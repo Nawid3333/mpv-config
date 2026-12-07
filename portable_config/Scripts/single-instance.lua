@@ -1,10 +1,12 @@
 -- single-instance.lua - a file opened from Explorer while another plays: the
 -- old one plays on, and banners ask where the new one goes - here, in its
 -- place, behind it in the queue (queue/main.lua), or to a new window that plays
--- in front
+-- in front. With the bar's ask-where button off (settings.lua), it plays here at
+-- once.
 
 local mp = require('mp')
 local clicks = dofile(mp.command_native({ 'expand-path', '~~/script-modules/banner-click.lua' }))
+local ask = dofile(mp.command_native({ 'expand-path', '~~/script-modules/ask-where.lua' }))
 
 local o = {
 	banner_seconds = 15, -- how long the choice is offered; no click: into the queue if there is one, else nothing
@@ -258,7 +260,7 @@ local function open(mode, launcher, ...)
 	start_window()
 	queuing = false
 	local old = snapshot()
-	if old and not same(old.path, files[1]) and launcher and launcher ~= '' then
+	if old and not same(old.path, files[1]) and launcher and launcher ~= '' and ask.asking() then
 		set_offer({ old = old, files = files, launcher = launcher })
 		return
 	end
