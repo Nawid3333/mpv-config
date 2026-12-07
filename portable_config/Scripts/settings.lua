@@ -1114,8 +1114,7 @@ local SETTERS = {
 		settings.ask_where = v
 		ask_where_button()
 		return 'Ask where new files play: ' .. on_off(v),
-			v and 'banners: play here, add to queue or in a new window'
-				or 'a new file or stream plays here at once, in place of what plays'
+			v and 'banners ask: here, queue or a new window' or 'a new file or stream replaces what plays'
 	end,
 	slang = function(v)
 		v = valid_lang(v)
