@@ -1,22 +1,16 @@
--- bottom-bar.lua - what moves with uosc's bottom bar: the soft dark scrim the
--- controls sit on, and the subtitles, which rise above the bar while it shows.
+-- bottom-bar.lua - what moves with uosc's bottom bar: the subtitles, which rise
+-- above the bar while it shows. Nothing is drawn behind the bar: the picture shows
+-- as it is around the UI, with no shade where they meet, as in other players.
 
 local mp = require('mp')
 
 -- Design units at a 720-line window, times uosc's interface scale - the same
 -- units as notify.lua and uosc itself.
-local FADE = 76 -- how far above the controls the scrim starts
-local MAX_OPACITY = 0.88 -- at the timeline's top edge (the timeline is solid black)
-local CURVE = 1.6 -- > 1: the darkness gathers low, behind the buttons
-local STRIP = 2 -- the gradient is drawn in strips this tall
 local GAP = 10 -- between the lifted subtitles and the bar
 -- ASS/picture subtitles: their own bottom margin (MarginV) is unknown here; assumed low (scripts sit 3-5 % up).
 local ASS_MARGIN = 0.02
 
 local IMAGE_CODECS = { hdmv_pgs_subtitle = true, dvd_subtitle = true, dvb_subtitle = true, xsub = true }
-
-local scrim = mp.create_osd_overlay('ass-events')
-scrim.z = 900 -- under music-info's panel (1000) and uosc (2000)
 
 local bottom = nil -- user-data/uosc/bottom-ui
 local sync_panel = nil -- user-data/subtitle-sync's panel while the tool is open
@@ -27,7 +21,6 @@ local loaded = false
 local user_pos = nil
 local written_pos = nil
 local applied = { lift = 0, mode = nil }
-local scrim_drawn = false
 
 local function scale(h)
 	local s = mp.get_property_number('user-data/uosc/ui-scale')
@@ -37,58 +30,24 @@ local function scale(h)
 	return h / 720
 end
 
----@return number|nil controls_top, number|nil timeline_top, number visibility  in this window's pixels
+---@return number|nil controls_top in this window's pixels
+---@return number visibility
 local function edges(h)
-	if not bottom or not bottom.controls_top or not bottom.timeline_top then
-		return nil, nil, 0
+	if not bottom or not bottom.controls_top then
+		return nil, 0
 	end
 	-- uosc reports in the pixels of the window size it last laid out
 	local k = (bottom.height and bottom.height > 0) and h / bottom.height or 1
-	return bottom.controls_top * k, bottom.timeline_top * k, math.max(0, math.min(1, bottom.visibility or 0))
+	return bottom.controls_top * k, math.max(0, math.min(1, bottom.visibility or 0))
 end
 
 local function publish()
 	mp.set_property_native('user-data/bottom-bar', {
 		visibility = bottom and bottom.visibility or 0,
-		scrim = scrim_drawn,
 		lift_px = applied.lift,
 		mode = applied.mode,
 		sub_pos = user_pos,
 	})
-end
-
-local function draw_scrim(w, h, k, controls_top, timeline_top, visibility)
-	if not loaded or visibility <= 0 or not controls_top or controls_top >= h then
-		scrim:remove()
-		return false
-	end
-	local top = math.max(0, math.floor(controls_top - FADE * k))
-	local stop = math.floor(timeline_top + 0.5)
-	local strip = math.max(1, math.floor(STRIP * k + 0.5))
-	local span = math.max(1, stop - top)
-	local events = {}
-	for y = top, stop - 1, strip do
-		local t = (y + strip / 2 - top) / span
-		local opacity = MAX_OPACITY * (t ^ CURVE) * visibility
-		local alpha = math.floor((1 - opacity) * 255 + 0.5)
-		if alpha < 255 then
-			local y1 = math.min(y + strip, stop)
-			events[#events + 1] = string.format(
-				'{\\rDefault\\an7\\pos(0,0)\\blur0\\bord0\\shad0\\1c&H000000&\\1a&H%02X&\\p1}m 0 %d l %d %d %d %d 0 %d{\\p0}',
-				alpha,
-				y,
-				w,
-				y,
-				w,
-				y1,
-				y1
-			)
-		end
-	end
-	scrim.res_x, scrim.res_y = w, h
-	scrim.data = table.concat(events, '\n')
-	scrim:update()
-	return true
 end
 
 -- Takes a sub-pos change this script did not make as the user's own; read before every write, as observers come late.
@@ -188,14 +147,13 @@ end
 
 local function update()
 	local dims = mp.get_property_native('osd-dimensions') or {}
-	local w, h = dims.w or 0, dims.h or 0
-	if w <= 0 or h <= 0 then
-		-- no OSD surface (--vo=null): nothing to draw; the lift still follows
-		-- the bar's reported geometry, so it can be tested headless
-		w, h = 0, bottom and bottom.height or 0
+	local h = dims.h or 0
+	if (dims.w or 0) <= 0 or h <= 0 then
+		-- no OSD surface (--vo=null): the lift follows the bar's reported
+		-- geometry, so it can be tested headless
+		h = bottom and bottom.height or 0
 	end
-	local controls_top, timeline_top, visibility = edges(h)
-	scrim_drawn = w > 0 and draw_scrim(w, h, scale(h), controls_top, timeline_top, visibility) or false
+	local controls_top, visibility = edges(h)
 	if h > 0 then
 		update_lift(h, dims, controls_top, visibility)
 	end

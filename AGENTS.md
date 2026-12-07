@@ -164,7 +164,7 @@ no size and mpv ends the file; a static check refuses `--window-minimized`); fil
 | `faststream-quality.lua` | the one Quality button and menu (uosc's own `stream-quality` is not in the bar): the page's files (`fs-quality=` fragment item, FastStream host 12+; loadfile from the same second, http(s) only), else the stream's own variants - mpv makes an HLS master's and YouTube's (ytdl_hook `all_formats`) editions, switched in place as a file-local `edition` (uosc's Editions button hides meanwhile), DASH's tracks (file-local `vid`); one row per height |
 | `source-info.lua` | the source button: stream URL, original URL, site page; copy/open |
 | `notify.lua` | the only drawer of messages: banners top right (speed: top left) |
-| `bottom-bar.lua` | the control bar's scrim; lifts subtitles above it |
+| `bottom-bar.lua` | lifts subtitles above the control bar while it shows |
 | `video-info.lua`, `music-info.lua` | resolution banner; song title and details panel (with a place for the queue's Up next card) |
 | `subtitle-sync.lua` | `t`: the sync timeline (audio loudness + subtitle lines, drag to shift) |
 | `subtitle-toggle.lua`, `title-bar.lua` | `c` smart subtitles; black Windows title bar (DWM) |
@@ -242,6 +242,8 @@ at startup was rejected as a visible race.
   D3D11 compiles the big shaders 10-20 s each).
 - **Window**: native title bar (`border=yes`, Windows does Snap); a click on the
   video only toggles pause (`window-dragging=no`).
+- **No shade over the film around the UI** (the owner, 2026-12-08): no gradient, vignette or
+  tile behind the control bar, as in other players; the icons' outline keeps them readable.
 - **Seeks are instant keyframe seeks**, without OSD text; numbers jump by percent. Each
   seek key shows the timeline for 2.5 s (the owner, 2026-10-21: a skip has to show where
   it landed; from 2026-09-25 they flashed nothing, to match FastStream). The one exact
