@@ -329,13 +329,16 @@ H.run(function()
 	mp.commandv('script-message-to', 'queue', 'clear')
 	H.expect('... (the queue cleared again)', queued, 0)
 
-	-- The bar's ask-where button off (settings.lua), switched in another window: the file is read at each hand-off. A
-	-- file handed over while another plays takes its place at once, with no offer; one opened with it is queued.
+	-- The bar's ask-where button off (settings.lua), switched in another window while an offer is up: the file is read at
+	-- each hand-off. The next file handed over while another plays takes its place at once; the offer up goes with its
+	-- banners, as for a newer hand-off. One opened with it is queued.
 	H.load(after)
 	mp.commandv('seek', '3', 'absolute', 'exact')
 	H.wait_until(function()
 		return #((mp.get_property_native('user-data/notify') or {}).cards or {}) == 0
 	end, 6)
+	open('replace', before)
+	H.check('an offer', H.wait_until(drawn, 5))
 	H.write_setting('ask_where', false)
 	open('replace', new)
 	H.expect(
@@ -343,7 +346,13 @@ H.run(function()
 		path,
 		norm(new)
 	)
-	H.eq('... with no offer', offer(), nil)
+	H.eq('... the offer up is gone', offer(), nil)
+	H.check(
+		'... with its banners',
+		H.wait_until(function()
+			return banner('here') == nil and banner('window') == nil and banner('queue') == nil
+		end, 3)
+	)
 	H.eq('... in place of the old playlist', norm(playlist()), norm(new))
 	open('append', before)
 	H.expect('... one opened with it joins the playlist', function()
@@ -355,6 +364,9 @@ H.run(function()
 		banner('here') == nil and banner('queue') == nil and banner('window') == nil,
 		require('mp.utils').format_json(mp.get_property_native('user-data/notify'))
 	)
+	-- past the gone offer's time (banner_seconds = 4): left alone it would have gone to the queue
+	H.sleep(4)
+	H.eq('... and the gone offer queues nothing later', norm(playlist()), norm(new .. ' | ' .. before))
 	-- switched on again with this window's button: settings.lua reads the file first, as the other window left it
 	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
 	H.expect('the button here switches it on again', function()

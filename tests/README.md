@@ -183,7 +183,7 @@ may be watching) and where `mpv.com` is missing. `test-single-instance.lua` cove
 itself on a real OSD surface (both banners' boxes, a click and a double click on them, a click
 beside them, a burst going where its first file goes, a click right after a newer hand-off taking
 nothing, the end of what plays, and with the queue a third banner that queues the files and the rest of their burst, and
-the files of an offer left alone; with the ask-where button off, the file takes the place of what plays at once, with no banner);
+the files of an offer left alone; with the ask-where button off (written as another window would, while an offer is up), the file takes the place of what plays at once, the offer up goes with its banners and queues nothing later);
 the static tier runs
 `mpv-single-register.ps1`/`-unregister.ps1` on stand-in registry keys.
 
