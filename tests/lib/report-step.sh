@@ -16,18 +16,25 @@ fi
 LOG=$(mktemp)
 BODY=$(mktemp)
 # gh: what changes an issue is recorded; issue <n>'s texts are $TEXT_<n> ("fail": reading it
-# fails); the closed reports, newest first, are $CLOSED ("fail": the lookup fails)
+# fails); the closed reports last updated, as the --jq filter leaves them, are $CLOSED ("fail":
+# the lookup fails). Only the closed issues by update time, newest first, are answered: in
+# created order a report kept open for months and closed today falls behind newer ones.
 gh() {
+  if [ "$1" = api ]; then
+    case "$2" in
+      repos/o/r/issues\?*state=closed*) ;;
+      *) echo "unexpected: gh $*" >&2; return 99 ;;
+    esac
+    if [[ "$2" != *sort=updated* || "$2" != *direction=desc* ]]; then echo "unexpected order: gh $*" >&2; return 99; fi
+    if [ "$CLOSED" = fail ]; then return 1; fi
+    printf '%s\n' $CLOSED
+    return 0
+  fi
   case "$1 $2" in
     'issue view')
       local v="TEXT_$3"
       if [ "${!v-}" = fail ]; then return 1; fi
       printf '%s\n' "${!v-}"
-      return 0 ;;
-    'issue list')
-      if [[ "$*" != *'--state closed'* ]]; then echo "unexpected: gh $*" >&2; return 99; fi
-      if [ "$CLOSED" = fail ]; then return 1; fi
-      printf '%s\n' $CLOSED
       return 0 ;;
     'issue create') echo CREATE >> "$LOG"; echo 'https://github.com/o/r/issues/99'; return 0 ;;
     'issue edit') echo "EDIT $3" >> "$LOG"; return 0 ;;
@@ -65,6 +72,7 @@ $KEY"
 check "closed reports of other builds only: a new issue" 'CREATE' CLOSED='78' TEXT_78="$OLDER"
 check 'the open issue has it already: nothing' '' issue=81 TEXT_81="$KEY"
 check "the open issue is another build's: retitled, a comment on it" 'EDIT 81 COMMENT 81' issue=81 TEXT_81="$OLDER"
+check "the open issue is another build's, this report closed: nothing" '' issue=81 TEXT_81="$OLDER" CLOSED='78' TEXT_78="$KEY"
 check 'the closed reports cannot be listed: a new issue' 'CREATE' CLOSED=fail
 check 'a closed report cannot be read: a new issue' 'CREATE' CLOSED='78' TEXT_78=fail
 rm -f "$LOG" "$BODY"
