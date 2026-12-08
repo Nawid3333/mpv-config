@@ -51,6 +51,8 @@ name: mpv auto-update
 #     failed: <tag>", assigned to and @mentioning the owner so GitHub emails
 #     it: opened once, retitled/commented for further reports, closed by
 #     whichever run offers a build that passed (or finds main pinning the latest).
+#     A report the owner closed is not opened again (report() reads the newest
+#     closed reports too); a new failure still opens one.
 #
 # The pull request is opened by this workflow's token: the repository setting
 # "Allow GitHub Actions to create and approve pull requests" (Settings >
@@ -426,6 +428,14 @@ jobs:
           fi
 
           # --- one report per failure: ONE open issue, deduped by key ----------
+          # A report the owner closed stays closed: the same key is not reported again. A build
+          # whose commit mpv's own CI failed leaves no branch behind, so each day's run found no
+          # open issue and opened the same report anew. The closed reports last updated are read
+          # (closing one updates it, and the key reported again is always the latest report's):
+          # the REST list by update time, not gh issue list (newest created first, where a
+          # report kept open for months falls behind) nor search (its index lags behind an
+          # issue closed minutes ago). A lookup that fails reports again rather than not at all.
+          # tests/lib/report-step.sh runs this function case by case (the static tier).
           report() { # <key> <title after the prefix> <body file>
             if [ -n "$issue" ]; then
               texts=$(gh issue view "$issue" --repo "$GH_REPO" --json body,comments --jq '.body, .comments[].body')
@@ -434,6 +444,16 @@ jobs:
                 return
               fi
             fi
+            closed_reports=$(gh api "repos/$GH_REPO/issues?state=closed&sort=updated&direction=desc&per_page=100" \
+              --jq "[.[] | select(.pull_request == null and (.title | startswith(\"$PREFIX\")))][:5][].number") ||
+              closed_reports=''
+            for closed in $closed_reports; do
+              texts=$(gh issue view "$closed" --repo "$GH_REPO" --json body,comments --jq '.body, .comments[].body') || texts=''
+              if grep -qF "<!-- mpv-auto-update: $1 -->" <<< "$texts"; then
+                echo "Reported on #$closed before, which is closed: $1 is not reported again."
+                return
+              fi
+            done
             printf '\n<sub>Reported by %s</sub>\n<!-- mpv-auto-update: %s -->\n' "$RUN_URL" "$1" >> "$3"
             if [ -n "$issue" ]; then
               gh issue edit "$issue" --repo "$GH_REPO" --title "$PREFIX$2" --add-assignee "$OWNER"

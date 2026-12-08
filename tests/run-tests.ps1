@@ -1675,12 +1675,19 @@ function Invoke-StaticCheck {
     $cancelCheck = "mpv-auto-update.yml's cancel step deletes an mpv-update left without its pull request, and nothing else"
     $gitPath = & git --exec-path 2>$null
     $bash = if ($gitPath) { Join-Path (Split-Path (Split-Path (Split-Path $gitPath))) 'bin/bash.exe' }
+    # Its report() opens one issue per failure; a report the owner closed came back the next
+    # day for a build whose commit mpv's own CI failed (no branch records that one): it reads
+    # the newest closed reports too (tests/lib/report-step.sh).
+    $reportCheck = "mpv-auto-update.yml's report() opens no issue again for a report the owner closed, and still reports anything new"
     if ($bash -and (Test-Path -LiteralPath $bash)) {
         $out = @(& $bash (Join-Path $RepoRoot 'tests/lib/cancel-step.sh') (Join-Path $RepoRoot '.github/workflows/mpv-auto-update.yml') 2>&1)
         Test-Check $t $cancelCheck ($LASTEXITCODE -eq 0) (@($out | Where-Object { "$_" -notlike 'PASS *' }) -join '; ')
+        $out = @(& $bash (Join-Path $RepoRoot 'tests/lib/report-step.sh') (Join-Path $RepoRoot '.github/workflows/mpv-auto-update.yml') 2>&1)
+        Test-Check $t $reportCheck ($LASTEXITCODE -eq 0) (@($out | Where-Object { "$_" -notlike 'PASS *' }) -join '; ')
     }
     else {
         Add-Result $t $cancelCheck 'SKIP' "no Git for Windows bash next to git ($bash)"
+        Add-Result $t $reportCheck 'SKIP' "no Git for Windows bash next to git ($bash)"
     }
 
     # -- commit and push guards (.githooks), tried in a throwaway repo ------------------
