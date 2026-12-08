@@ -431,6 +431,55 @@ H.run(function()
 	H.check('... and its banners go', H.wait_until(gone, 3))
 	plays_on('... and nothing is loaded here')
 
+	-- The bar's ask-where button off (settings.lua), switched in another window while an offer is up: the file is read
+	-- at each offer. The next one is answered here at once, with no banner (the extension loads the stream), and the one
+	-- up gives way, as to a newer one.
+	answers = {}
+	offer('a1', '10')
+	H.check('an offer', H.wait_until(drawn, 5))
+	H.write_setting('ask_where', false)
+	offer('a2', '10')
+	H.expect(
+		'the ask-where button off: the next offer is answered here at once, the one up none',
+		heard,
+		'a1 none, a2 here'
+	)
+	H.check('... its banners go', H.wait_until(gone, 3))
+	H.eq('... no offer is up', state().shown, false)
+	answers = {}
+	offer('a3', '10')
+	H.expect('... another offer: answered here at once too', heard, 'a3 here')
+	H.sleep(0.5)
+	H.check('... and no banner shows', gone(), require('mp.utils').format_json(cards()))
+	H.eq(
+		'... the marker for the extension stays: it asks, the answer is here',
+		mp.get_property('user-data/faststream/offer'),
+		'1'
+	)
+	plays_on('... and nothing is loaded here: the extension loads the stream')
+	-- switched on again with this window's button: settings.lua reads the file first, as the other window left it
+	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+	H.expect('the button here switches it on again', function()
+		return H.setting('ask_where')
+	end, true)
+	answers = {}
+	offer('a4', '10')
+	H.check('... and an offer asks again', H.wait_until(drawn, 5))
+	H.eq('... unanswered', heard(), '')
+	cancel('a4')
+	H.check('... (cancelled)', H.wait_until(gone, 3))
+	-- a settings.json that is no JSON table (damaged, or caught half-written): the switch's default, asking
+	local damaged = assert(io.open(mp.command_native({ 'expand-path', '~~state/settings.json' }), 'wb'))
+	damaged:write('{"ask_where": fal')
+	damaged:close()
+	answers = {}
+	offer('a5', '10')
+	H.check('a damaged settings.json: an offer asks, as by default', H.wait_until(drawn, 5), heard())
+	H.eq('... unanswered', heard(), '')
+	cancel('a5')
+	H.check('... (cancelled)', H.wait_until(gone, 3))
+	H.write_setting('ask_where', true)
+
 	-- what plays comes to its end while the banners ask: nothing to lose any more, so the answer is here
 	answers = {}
 	mp.commandv('seek', tostring(mp.get_property_number('duration') - 1.5), 'absolute', 'exact')

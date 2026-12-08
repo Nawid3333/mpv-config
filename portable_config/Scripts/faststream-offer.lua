@@ -1,9 +1,11 @@
 -- faststream-offer.lua - a stream FastStream sends while this window plays: banners ask "Play here", "Add to queue"
 -- (when the extension offers it: queue/main.lua takes the stream) or "Play in a new window", and the click goes back to
--- the extension, which loads the stream itself. This script only shows and answers: what plays keeps playing.
+-- the extension, which loads the stream itself. This script only shows and answers: what plays keeps playing. With the
+-- bar's ask-where button off (settings.lua), every offer is answered "here" at once, with no banner.
 
 local mp = require('mp')
 local clicks = dofile(mp.command_native({ 'expand-path', '~~/script-modules/banner-click.lua' }))
+local ask = dofile(mp.command_native({ 'expand-path', '~~/script-modules/ask-where.lua' }))
 
 local BANNERS = { here = 'faststream-here', queue = 'faststream-queue', window = 'faststream-window' }
 -- top to bottom
@@ -77,6 +79,15 @@ end
 -- queue's texts come only from an extension that offers it, and only while queue/main.lua runs here.
 local function on_offer(id, seconds, here_title, here_detail, window_title, window_detail, queue_title, queue_detail)
 	if not id or id == '' then
+		return
+	end
+	-- the switch off: nothing asked, the stream plays here; an offer still up gives way, as to a newer one
+	if not ask.asking() then
+		if offer and offer.id ~= id then
+			answer(offer.id, 'none')
+		end
+		close()
+		answer(id, 'here')
 		return
 	end
 	local choices = { here = true, window = true }
