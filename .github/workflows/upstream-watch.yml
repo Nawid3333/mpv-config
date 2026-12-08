@@ -1,9 +1,9 @@
 name: Upstream watch
 
 # What no other workflow keeps current (his request, 2026-10-24): Dependabot moves only the
-# GitHub Actions here, mpv-auto-update.yml the mpv build, stylua-update.yml stylua. Once a
+# GitHub Actions here, mpv-auto-update.yml the mpv build. Once a
 # week .github/scripts/upstream-watch.ps1 compares the rest with its upstream's newest: the
-# linters' pins (lua-language-server, PSScriptAnalyzer; stylua as a second look), the copied
+# linters' pins (lua-language-server, PSScriptAnalyzer, stylua), the copied
 # code (uosc, thumbfast, autoload.lua) and the shaders' sources, from the versions
 # THIRD-PARTY-NOTICES.md and the workflow files record. One issue, "Upstream updates to look
 # at", lists what is behind, and closes once nothing is. What is kept unchanged from

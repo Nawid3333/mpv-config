@@ -18,7 +18,10 @@ name: mpv auto-update
 #
 #  1. read shinchiro's latest release and its one mpv-<arch>-...7z asset
 #  2. when mpv-build.json already pins it (or newer): nothing to do. Any open
-#     "mpv update failed: ..." issue is closed.
+#     "mpv update failed: ..." issue is closed. When mpv's own CI failed on the
+#     build's commit, or still tests it: not tried, and nothing is reported -
+#     no pull request says it already, and the next build whose commit passed
+#     comes as one. Each run looks again.
 #  3. download it, check it against GitHub's sha256 digest, extract it, read
 #     the version strings out of mpv.exe, list its files with their sha256 -
 #     and refuse a build that ships a file this repo keeps itself
@@ -51,8 +54,8 @@ name: mpv auto-update
 #     failed: <tag>", assigned to and @mentioning the owner so GitHub emails
 #     it: opened once, retitled/commented for further reports, closed by
 #     whichever run offers a build that passed (or finds main pinning the latest).
-#     A report the owner closed is not opened again (report() reads the newest
-#     closed reports too); a new failure still opens one.
+#     The suite's failure needs a fix here (or a newer build): without one, no
+#     build is offered again and the pin ages out of shinchiro's releases.
 #
 # The pull request is opened by this workflow's token: the repository setting
 # "Allow GitHub Actions to create and approve pull requests" (Settings >
@@ -226,7 +229,7 @@ jobs:
 
           # --- mpv's own CI on the build's commit -------------------------------
           # shinchiro builds mpv's newest commit every day, whatever mpv's own CI said
-          # of it: a build of a commit that CI failed is not offered (one issue says so),
+          # of it: a build of a commit that CI failed is not offered, nor reported,
           # and one it still tests, or GitHub cannot tell, waits for the next run (a
           # "stale" check too: GitHub no longer vouches for it). A commit with no checks
           # (a docs change) counts as passed. mpv's macOS jobs do not count, and a job
@@ -411,10 +414,8 @@ jobs:
               echo "Would do nothing: #$declined offered $latest and was closed unmerged; the next build is offered."
             elif [ "$tried" = 1 ]; then
               echo "Would do nothing: branch $branch exists, so $latest failed its tests before."
-            elif [ "$upstream_ci" = pending ] || [ "$upstream_ci" = unknown ]; then
-              echo "Would wait for the next run: mpv's own CI on its commit is $upstream_ci."
-            elif [ "$upstream_ci" = failed ]; then
-              echo "Would not offer $latest and report it: mpv's own CI failed on its commit ($upstream_failed)."
+            elif [ "$upstream_ci" != passed ] && [ "$upstream_ci" != none ]; then
+              echo "Would not offer $latest, and report nothing: mpv's own CI on its commit is $upstream_ci${upstream_failed:+ ($upstream_failed)}."
             else
               echo "Would move mpv-build.json to $latest ($asset) on $branch, dispatch regression-tests.yml there, and offer it on a pull request from $PR_BRANCH if the suite passes."
             fi
@@ -428,13 +429,9 @@ jobs:
           fi
 
           # --- one report per failure: ONE open issue, deduped by key ----------
-          # A report the owner closed stays closed: the same key is not reported again. A build
-          # whose commit mpv's own CI failed leaves no branch behind, so each day's run found no
-          # open issue and opened the same report anew. The closed reports last updated are read
-          # (closing one updates it, and the key reported again is always the latest report's):
-          # the REST list by update time, not gh issue list (newest created first, where a
-          # report kept open for months falls behind) nor search (its index lags behind an
-          # issue closed minutes ago). A lookup that fails reports again rather than not at all.
+          # A key already on the open issue is not reported again. The one thing reported is a
+          # build that failed the suite, and its mpv/<tag> branch keeps it from being tried, and
+          # reported, again (deleting the branch tries it anew, and a new failure is reported).
           # tests/lib/report-step.sh runs this function case by case (the static tier).
           report() { # <key> <title after the prefix> <body file>
             if [ -n "$issue" ]; then
@@ -444,16 +441,6 @@ jobs:
                 return
               fi
             fi
-            closed_reports=$(gh api "repos/$GH_REPO/issues?state=closed&sort=updated&direction=desc&per_page=100" \
-              --jq "[.[] | select(.pull_request == null and (.title | startswith(\"$PREFIX\")))][:5][].number") ||
-              closed_reports=''
-            for closed in $closed_reports; do
-              texts=$(gh issue view "$closed" --repo "$GH_REPO" --json body,comments --jq '.body, .comments[].body') || texts=''
-              if grep -qF "<!-- mpv-auto-update: $1 -->" <<< "$texts"; then
-                echo "Reported on #$closed before, which is closed: $1 is not reported again."
-                return
-              fi
-            done
             printf '\n<sub>Reported by %s</sub>\n<!-- mpv-auto-update: %s -->\n' "$RUN_URL" "$1" >> "$3"
             if [ -n "$issue" ]; then
               gh issue edit "$issue" --repo "$GH_REPO" --title "$PREFIX$2" --add-assignee "$OWNER"
@@ -490,19 +477,17 @@ jobs:
           fi
 
           # --- mpv's own CI on the build's commit: the decision (read above) -----
-          if [ "$upstream_ci" = pending ] || [ "$upstream_ci" = unknown ]; then
-            echo "$latest waits for the next run."
-            exit 0
-          fi
-          if [ "$upstream_ci" = failed ]; then
-            { printf '@%s shinchiro'"'"'s mpv %s is built from mpv commit %s, which mpv'"'"'s own CI failed: https://github.com/mpv-player/mpv/commit/%s\n\n' \
-                "$OWNER" "$latest" "$upstream_sha" "$upstream_sha"
-              printf 'Failed there (mpv'"'"'s macOS jobs do not count): %s.\n\n' "$upstream_failed"
-              printf 'It is not offered, and main keeps pinning %s. Each newer build is tried the day it comes out; one whose commit passed mpv'"'"'s CI and this suite is offered on a pull request, and closes this issue.\n' "$pinned"
-            } > "$RUNNER_TEMP/body.md"
-            report "upstream-failed $latest" "$latest: mpv's own CI failed on its commit" "$RUNNER_TEMP/body.md"
-            exit 0
-          fi
+          # Only a build whose commit passed (or has no checks) is tried. Failed, still
+          # tested, or unreadable: skipped, and reported nowhere - the owner learns of a build
+          # by its pull request, and a build that is not offered needs nothing from him. Each
+          # run looks again. tests/lib/report-step.sh runs this block (the static tier).
+          case $upstream_ci in
+            passed | none) ;;
+            *)
+              echo "$latest is not offered: mpv's own CI on its commit $upstream_sha is $upstream_ci${upstream_failed:+ ($upstream_failed)}. The next run looks again."
+              exit 0
+              ;;
+          esac
 
           # --- download, digest-check, extract (fetch_build, above) ---------------
           fetch_build

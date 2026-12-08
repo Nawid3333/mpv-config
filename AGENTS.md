@@ -104,8 +104,11 @@ mpv when it is older than FastStream's release (on its own Node.js; never a down
 as ONE rolling pull request (`mpv-update`); CI has no GPU, so the owner merges it.
 Closed unmerged, that build is never offered again (the closed pull request is the
 record), only a newer one; `mpv-update-closed.yml` deletes its branch, as a merge does.
+FastStream's CI follows main's pin (its `mpv-updates.yml` reads `tag`, `asset` and `sha256`
+here): keep those fields. Issues come only for what needs the owner (a suite failure, a
+workflow's own failure), never for a build that is just not offered.
 shinchiro builds mpv's newest commit daily: a build of a commit mpv's own CI failed is
-never offered (one that it still tests waits a day). mpv's macOS jobs do not count, and a
+never offered, nor reported (one that it still tests waits a day). mpv's macOS jobs do not count, and a
 job one of whose runs passed counts as passed (`.github/scripts/upstream-ci.ps1`).
 mpv's own files and `yt-dlp.exe` are gitignored; the pre-commit hook refuses them.
 `upstream-watch.yml` (weekly) compares what nothing else updates - the linters' pins, uosc,
