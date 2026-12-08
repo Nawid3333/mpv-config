@@ -3,14 +3,20 @@
 -- caches, see bottom-bar.lua's header) - and come back down once it is gone:
 -- text subtitles through sub-margin-y-offset, ASS subtitles through sub-pos on
 -- top of the user's own position, which a step made while lifted moves and the
--- bar's hiding returns to. The scrim needs a real
--- OSD surface (its pixels are on the 2026-10-02 PR's screenshots); headless
--- only the lift is reachable.
+-- bar's hiding returns to.
 --
 -- The bar is user-data/uosc/bottom-ui, which uosc publishes - a headless uosc
 -- has no OSD size and publishes nothing, so this test sets it (the shape uosc
 -- publishes, a 720-line window: controls from y 620, timeline from 672).
+--
+-- Phase picture (run-tests.ps1 gives it a real OSD surface and a clip of one
+-- colour): with uosc's bar pinned, the picture above the buttons keeps its own
+-- colour - no shadow or vignette over the film where the UI meets it (the
+-- owner, 2026-12-08: like other players). The pixels are read from a software
+-- screenshot with the OSD, as test-notify-render.lua does.
 local H = dofile(debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$') .. 'lib/harness.lua')
+
+local PHASE = os.getenv('MPV_TEST_PHASE') or ''
 
 local function bar(visibility)
 	mp.set_property_native('user-data/uosc/bottom-ui', {
@@ -40,7 +46,90 @@ local function codec()
 	return t and t.codec
 end
 
+-- What the window shows (video + OSD) as RGBA bytes, and R, G, B at an OSD pixel.
+local function shot()
+	local r = mp.command_native({ 'screenshot-raw', 'window', 'rgba' })
+	local d = mp.get_property_native('osd-dimensions') or {}
+	if type(r) ~= 'table' or not r.data or not d.w or d.w <= 0 or not d.h or d.h <= 0 then
+		return nil
+	end
+	r.sx, r.sy = r.w / d.w, r.h / d.h
+	return r
+end
+
+local function pixel(s, x, y)
+	local i = math.floor(y * s.sy) * s.stride + math.floor(x * s.sx) * 4 + 1
+	return s.data:byte(i, i + 2)
+end
+
+local function picture()
+	mp.commandv('script-binding', 'uosc/toggle-ui')
+	local function shown()
+		local b = mp.get_property_native('user-data/uosc/bottom-ui')
+		return type(b) == 'table' and (b.visibility or 0) >= 1 and b.controls_top and b.height and b
+	end
+	if not H.check("uosc's bar pinned: it shows", H.wait_until(shown, 5)) then
+		return
+	end
+	-- bottom-bar.lua publishes once it has handled the shown bar (anything it draws is drawn by then)
+	H.check(
+		'... and bottom-bar.lua has taken it in',
+		H.wait_until(function()
+			return ((mp.get_property_native('user-data/bottom-bar') or {}).visibility or 0) >= 1
+		end, 5)
+	)
+	H.sleep(0.3)
+	local s = shot()
+	if not H.check('screenshot-raw window works', s, 'no screenshot') then
+		return
+	end
+	local d = mp.get_property_native('osd-dimensions')
+	local b = shown()
+	if not b then
+		H.fail("uosc's bar still shows at the screenshot", 'it went')
+		return
+	end
+	local controls_top = b.controls_top * d.h / b.height
+	-- the UI is in the screenshot: uosc's timeline is solid black (opacity timeline=1), here halfway along, well past
+	-- the position (a second or two into a two-minute clip)
+	local tr, tg, tb = pixel(s, d.w * 0.5, (b.timeline_top * d.h / b.height + d.h) / 2)
+	H.check(
+		"... the screenshot has uosc's UI in it (its black timeline)",
+		math.max(tr, tg, tb) <= 20,
+		string.format('%d,%d,%d', tr, tg, tb)
+	)
+	-- the picture far from any UI: its own colour
+	local r0, g0, b0 = pixel(s, d.w * 0.25, d.h * 0.4)
+	H.check(
+		"... the screenshot shows the clip's blue (0x3060C0)",
+		math.abs(r0 - 0x30) <= 12 and math.abs(g0 - 0x60) <= 12 and math.abs(b0 - 0xC0) <= 12,
+		string.format('%d,%d,%d', r0, g0, b0)
+	)
+	local worst, at = 0, nil
+	-- just above the buttons, and further up, across the width (left of uosc's volume slider)
+	for _, up in ipairs({ 3, 15, 40, 70 }) do
+		for _, across in ipairs({ 0.05, 0.3, 0.5, 0.8 }) do
+			local x, y = d.w * across, controls_top - up
+			local r, g, bl = pixel(s, x, y)
+			local off = math.max(math.abs(r - r0), math.abs(g - g0), math.abs(bl - b0))
+			if off > worst then
+				worst, at = off, string.format('(%d,%d) is %d,%d,%d', x, y, r, g, bl)
+			end
+		end
+	end
+	H.check(
+		'the picture above the bar keeps its own colour: no shadow over it',
+		worst <= 3,
+		string.format('the picture is %d,%d,%d; %s', r0, g0, b0, at or '')
+	)
+	mp.commandv('script-binding', 'uosc/toggle-ui')
+end
+
 H.run(function()
+	if PHASE == 'picture' then
+		picture()
+		return
+	end
 	local later = mp.get_property_native('watch-later-options') or {}
 	local stored = false
 	for _, name in ipairs(later) do

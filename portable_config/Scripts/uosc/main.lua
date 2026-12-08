@@ -563,7 +563,7 @@ function update_margins()
 		volume = volume and volume.enabled and volume or nil
 		-- Also with both gone (disable-elements, uosc.conf disable_elements): the bar as gone,
 		-- invisible at the screen's bottom edge. Skipped, the property kept its last value, and
-		-- bottom-bar.lua drew its scrim and lifted the subtitles over a bar that was not there.
+		-- bottom-bar.lua lifted the subtitles over a bar that was not there.
 		local visibility = 0
 		for _, element in ipairs({ controls or false, timeline or false }) do
 			if element then
