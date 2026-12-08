@@ -1,9 +1,9 @@
 # What this repository pins or copies from elsewhere that no other workflow keeps current (his
 # request, 2026-10-24): Dependabot moves only the GitHub Actions here, mpv-auto-update.yml the
-# mpv build, stylua-update.yml stylua. The rest is compared with its upstream's newest:
-#   - the linters' pins in the workflow files (lua-language-server, PSScriptAnalyzer, and
-#     stylua as a second look): GITHUB_TOKEN may not push a change to .github/workflows/*,
-#     so they go on the issue;
+# mpv build. The rest is compared with its upstream's newest:
+#   - the linters' pins in the workflow files (lua-language-server, PSScriptAnalyzer,
+#     stylua): GITHUB_TOKEN may not push a change to .github/workflows/*, so they go on
+#     the issue;
 #   - the copied code (uosc, thumbfast, autoload.lua), the shaders' sources and 7-Zip's
 #     7zr.exe, from the versions THIRD-PARTY-NOTICES.md records.
 # One issue, "Upstream updates to look at", lists what is behind and is closed once nothing is.
@@ -116,7 +116,7 @@ function Get-Watch([hashtable]$Rec) {
         & $add 'PSScriptAnalyzer' $psa (Test-NewerVersion $Rec['PSScriptAnalyzer'].Recorded $psa) "https://www.powershellgallery.com/packages/PSScriptAnalyzer/$psa" 'move $version in powershell-lint.yml, then fix what the new rules find'
     }
     catch { & $fail 'PSScriptAnalyzer' $_.Exception.Message }
-    & $tag 'stylua' 'JohnnyMorganz/StyLua' 'stylua-update.yml offers it; if its pull request does not come, move it by hand'
+    & $tag 'stylua' 'JohnnyMorganz/StyLua' 'move version: in lint-lua.yml and stylua.targetReleaseVersion in .vscode/settings.json, reformat with it'
     & $tag 'uosc' 'tomasklaen/uosc' 'update the folder, re-apply every "Local change" (AGENTS.md lists them)'
     & $commit 'thumbfast' 'po5/thumbfast' 'thumbfast.lua' 'take its new commits into thumbfast.lua, keep every "Local change" (THIRD-PARTY-NOTICES.md lists them)'
     & $commit 'autoload.lua' 'mpv-player/mpv' 'TOOLS/lua/autoload.lua' 'offered on a pull request (autoload-update)'
@@ -151,8 +151,7 @@ function Format-Report($Rows, [hashtable]$Offers = @{}) {
     $lines -join "`n"
 }
 
-# One rolling pull request for an item kept unchanged from upstream (as stylua-update.yml keeps
-# one): $Offer.Write puts the new files in place and moves their notice row; the branch, made
+# One rolling pull request for an item kept unchanged from upstream: $Offer.Write puts the new files in place and moves their notice row; the branch, made
 # from $Base, is pushed, the workflows started on it, the pull request opened or brought up to
 # date. A branch whose THIRD-PARTY-NOTICES.md holds $Offer.Offered offers this version already:
 # its pull request is open, or was closed unmerged, which skips the version until a newer one
@@ -371,7 +370,7 @@ $body = @(
     ''
     $report
     ''
-    'Dependabot (GitHub Actions), mpv-auto-update.yml (the mpv build) and stylua-update.yml (stylua) keep their own pull requests; yt-dlp, Node.js and the FastStream helper come new with each install and update.'
+    'Dependabot (GitHub Actions) and mpv-auto-update.yml (the mpv build) keep their own pull requests; yt-dlp, Node.js and the FastStream helper come new with each install and update.'
 ) -join "`n"
 $bodyFile = Join-Path ([System.IO.Path]::GetTempPath()) 'upstream-issue.md'
 [System.IO.File]::WriteAllText($bodyFile, $body)

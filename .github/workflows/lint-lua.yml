@@ -7,8 +7,9 @@ name: Lua lint
 #
 # The stylua version is PINNED, the same one .vscode/settings.json gives the
 # editor (stylua.targetReleaseVersion): an unpinned "latest" can start formatting
-# differently overnight and fail a push for no reason of ours. stylua-update.yml
-# moves both when StyLua releases, with the code reformatted, on a pull request.
+# differently overnight and fail a push for no reason of ours. Moved by hand, both
+# together, with the code reformatted by the new version: upstream-watch.yml's issue
+# says when StyLua has a newer one (this workflow's token may not push a change here).
 #
 # lua-language-server: its diagnostics (an undefined global, an unused local, a call
 # with the wrong arguments) over every Lua file, which AGENTS.md asks for before each
@@ -57,7 +58,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      # not "version:" - stylua-update.yml reads the one such line in this file
+      # not "version:" - upstream-watch.ps1 reads the one such line in this file as stylua's
       LLS_VERSION: 3.19.2
       LLS_SHA256: 93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947
     steps:
