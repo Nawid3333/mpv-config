@@ -989,7 +989,7 @@ function Invoke-StaticCheck {
         $uoscConf -match '(?m)^pause_indicator=manual\s*$' -and $flashKeys.Count -eq 0) ($flashKeys -join ' | ')
     Test-Check $t 'uosc.conf: proximity 10000/10100 (whole UI shows together)' (
         $uoscConf -match '(?m)^proximity_in=10000' -and $uoscConf -match '(?m)^proximity_out=10100')
-    foreach ($b in 'button:speed', 'button:upscale', 'button:subtitle_sync', 'button:source', 'button:settings',
+    foreach ($b in 'button:speed', 'button:upscale', 'button:subtitle_sync', 'button:source', 'button:ask_where', 'button:settings',
         'button:episode_prev', 'button:episode_next', 'button:autoplay') {
         Test-Check $t "uosc.conf: controls has $b" ($uoscConf -match "(?m)^controls=.*\b$([regex]::Escape($b))\b")
     }
@@ -1996,7 +1996,9 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
     # banner's offer outlasts the checks; auto-start.lua clears a file's pause at load, but for
     # the waiting window's first
     Copy-Item -LiteralPath (Join-Path $Cfg 'Scripts/single-instance.lua') (Join-Path $dir 'portable_config/single-instance.lua')
-    Copy-Item -LiteralPath (Join-Path $Cfg 'script-modules/banner-click.lua') (Join-Path $dir 'portable_config/script-modules/banner-click.lua')
+    foreach ($module in 'banner-click.lua', 'ask-where.lua') {
+        Copy-Item -LiteralPath (Join-Path $Cfg "script-modules/$module") (Join-Path $dir "portable_config/script-modules/$module")
+    }
     Copy-Item -LiteralPath (Join-Path $Cfg 'Scripts/auto-start.lua') (Join-Path $dir 'portable_config/auto-start.lua')
     Set-Content -LiteralPath (Join-Path $dir 'portable_config/mpv.conf') (
         "vo=null`nao=null`nkeep-open=no`nidle=no`nload-scripts=no`nscript=~~/single-instance.lua`nscript=~~/auto-start.lua`n" +
