@@ -268,6 +268,8 @@ render thread); preloading chains at startup was rejected as a visible race.
   black on a slow line. The fixed choices stay in the menu.
 - **The shader warm-up stays**, slimmed (measured 2026-10-05).
 - **Builds are offered, never auto-installed**: the owner merges the mpv-update PR.
+- **No GPU gate** (the owner, 2026-12-10): the gpu tier runs on events and once a year,
+  never as a check a pull request waits for; he merges mpv builds himself, for full control.
 - **Opened files: local with local** (the owner, 2026-10-20): a file from Explorer replaces
   what plays in the mpv window used last that plays a local file or nothing; a stream's
   window (FastStream, any URL) is never taken over. The second window is the banner's click
@@ -291,16 +293,12 @@ render thread); preloading chains at startup was rejected as a visible race.
 no window, never touches the live config - it runs copies in
 `%TEMP%\mpv-regression`); `-Tier static` (no mpv); `-Tier gpu` (real renderer
 fullscreen, only with no mpv open and the owner's go-ahead; it stops at the first
-lost GPU device) - due for any change to shaders, gpu-toggles, renderer/hwdec
-options or the pinned build. Such a pull request (and an mpv build whose video output,
-decoding or colour code, libplacebo or FFmpeg hardware decoding changed) gets `[GPU: <areas>]` in its title, the
-label gpu, a comment saying what, and the check "GPU tier (local)", pending until
-`pwsh tests\try-gpu.ps1 -Pr <n>` (no mpv open) has run the gpu tier on its commit and
-build in a folder of its own (`gpu-flag.yml`, `.github/scripts/gpu-flag.ps1`). An mpv build
-with none of that says so in a comment: the owner merges it on green (2026-10-21). A fork's
-pull request (read-only token) and Dependabot's get no flag: look at a fork's changes for GPU
-areas yourself. Manual probes: give the clip no siblings
-(`autoload.lua` queues them) and back up `speed.json` (remember-speed restores and
+lost GPU device). No pull request waits for it: run it after a GPU driver or Windows
+feature update, a new screen or GPU, or a change to the shaders, the chains or the
+renderer/hwdec options, and otherwise once a year. `pwsh tests\try-gpu.ps1 -Pr <n>` (no
+mpv open) runs it on a pull request's commit and mpv build in a folder of its own and
+records the result there, e.g. for an mpv build before the owner merges it. Manual
+probes: give the clip no siblings (`autoload.lua` queues them) and back up `speed.json` (remember-speed restores and
 rewrites it); judge upscaling on `test-media/`'s clean clips (gitignored), never on
 a soft low-bitrate film - one misled a Movie decision once. CI runs static + headless on every
 push that changes more than docs (`*.md`, `doc/`; such a run ends green at once), on three

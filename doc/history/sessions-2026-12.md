@@ -60,3 +60,22 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   (32.0.32029.2010 and 32.0.21045.29003 appear first there in setupapi.dev.log): one full
   warm-up for the driver is by design, and the new driver's pipeline blobs (keyed by its
   pipelineCacheUUID) grew the folder beside the old ones until mpv's cleanup takes those.
+
+## 2026-12-10: no GPU gate on pull requests
+
+- The owner: the pending "GPU tier (local)" check goes; the gpu tier is run on the PC now and
+  then, and he merges mpv builds himself, for full control. The record behind it: nine merged
+  pull requests carried the check (#4, #17, #32, #33, #45, #47, #66, #67, #85) and the tier
+  found no regression in any; its two failures were a dropped frame while another session
+  compiled (#17) and clipboard writes refused for 13 s (main, 2026-10-23), both gone on a
+  re-run. Five flagged mpv builds waited for it and were closed unmerged (#34, #39, #41, #43,
+  #77), which kept the pin at 20261105. The GPU trouble this PC had (2026-10-04, 2026-10-12)
+  came from Vulkan decoding and stale cached shaders, found in use; those are fixed decisions
+  the static tier keeps checking.
+- Gone: gpu-flag.yml, .github/scripts/gpu-flag.ps1 (title tag, label, comment and pending
+  status), its call and `statuses: write` in mpv-auto-update.yml, and its static checks. An mpv
+  update's text names try-gpu.ps1 as optional. try-gpu.ps1 needs `-Pr` (no label to find one
+  by), and a tier that did not run records nothing on the pull request instead of a pending
+  status. When to run the tier is in AGENTS.md's Testing: after a GPU driver or Windows
+  feature update, a new screen or GPU, a change to the shaders, chains or renderer/hwdec
+  options, and otherwise once a year.

@@ -4,9 +4,8 @@
     and sets the pull request's check "GPU tier (local)" to the result.
 
 .DESCRIPTION
-    CI has no GPU, so a pull request that changes the shaders, the renderer or decoder
-    options, or an mpv build whose video output changed, carries the pending check
-    "GPU tier (local)" (.github/scripts/gpu-flag.ps1). This settles it:
+    CI has no GPU. For a pull request to try on this PC's GPU before merging it (an mpv
+    build whose video output changed, a shader or renderer change; nothing waits for it):
 
       1. refuses while any mpv runs (you may be watching), after any commit lost the GPU
          device here or a run on the GPU never finished (AGENTS.md: a device loss is
@@ -19,11 +18,12 @@
          does by itself after an update), then runs tests\run-tests.ps1 -Tier gpu there
          (static + headless + the real renderer, FULLSCREEN, about ten minutes: the screen
          shows test videos meanwhile);
-      4. sets "GPU tier (local)" on that commit to success or failure, comments the
-         result on the pull request, and removes the folder.
+      4. records the result on the pull request: the status "GPU tier (local)" on that
+         commit (success or failure) and a comment; then removes the folder. A tier that
+         did not run (an mpv started meanwhile, a setup error) is reported here only.
 
 .PARAMETER Pr
-    The pull request. Default: the one open pull request labelled gpu.
+    The pull request (required). main itself: tests\run-tests.ps1 -Tier gpu in the mpv folder.
 
 .PARAMETER Force
     Run although a commit lost the GPU device here before, or a run on the GPU never
@@ -84,12 +84,8 @@ Push-Location $RepoRoot
 try { $repo = Invoke-Gh @('repo', 'view', '--json', 'nameWithOwner', '--jq', '.nameWithOwner') }
 finally { Pop-Location }
 if (-not $Pr) {
-    $open = @(Invoke-Gh @('pr', 'list', '--repo', $repo, '--state', 'open', '--label', 'gpu', '--json', 'number', '--jq', '.[].number'))
-    if ($open.Count -ne 1) {
-        Write-Host "Open pull requests labelled gpu: $(if ($open.Count) { $open -join ', ' } else { 'none' }). Name one: -Pr <number>." -ForegroundColor Yellow
-        exit 1
-    }
-    $Pr = [int]$open[0]
+    Write-Host 'Name the pull request: -Pr <number>. For main itself: tests\run-tests.ps1 -Tier gpu in the mpv folder.' -ForegroundColor Yellow
+    exit 1
 }
 $pull = Invoke-Gh @('api', "repos/$repo/pulls/$Pr") | ConvertFrom-Json
 $sha = $pull.head.sha
@@ -191,11 +187,17 @@ if ($Filter -ne '*') {
     Write-Host "Log: $log"
     exit $(if ($passed) { 0 } else { 1 })
 }
-# A tier that did not run leaves the check pending: the pull request still waits for one.
-# One with a test that failed (a lost device among them, after which the rest is skipped)
-# did run, and failed.
-$state = if ($passed) { 'success' } elseif ($notRun.Count -and -not $failedLines.Count) { 'pending' } else { 'failure' }
-$verdict = if ($passed) { 'passed' } elseif ($notRun.Count -and -not $failedLines.Count) { 'NOT RUN' } else { 'FAILED' }
+# A tier that did not run, or broke off before a test failed, has no result to record. One
+# with a test that failed (a lost device among them, after which the rest is skipped) did
+# run, and failed.
+if (-not $passed -and -not $failedLines.Count) {
+    Write-Host ''
+    Write-Host "#${Pr}: no result, nothing recorded on the pull request - $result" -ForegroundColor Red
+    Write-Host "Log: $log"
+    exit 1
+}
+$state = if ($passed) { 'success' } else { 'failure' }
+$verdict = if ($passed) { 'passed' } else { 'FAILED' }
 $result = ConvertTo-PublicText $result $privateWords
 $where = ConvertTo-PublicText $where $privateWords
 $description = "$result on $where"
