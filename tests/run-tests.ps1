@@ -3034,6 +3034,7 @@ $HeadlessTests = @(
     @{ Name = 'shader-cache'; Phases = @(
             @{ Script = 'headless/test-shader-cache-cold.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheOn }
             @{ Script = 'headless/test-shader-cache-fresh.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheOn }
+            @{ Script = 'headless/test-shader-cache-trimmed.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheOn }
             @{ Script = 'headless/test-shader-cache-quit.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheIdles; After = $NoWarmupLeft }
             @{ Script = 'headless/test-shader-cache-quick.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheOn }
             @{ Script = 'headless/test-shader-cache-interrupted.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheKilled }

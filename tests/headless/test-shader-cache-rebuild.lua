@@ -1,9 +1,9 @@
--- shader-cache (8/10): the menu's "Rebuild shaders". The start finds the
--- fingerprint that failed before (phases 6/7), so nothing runs by itself; the
+-- shader-cache (9/11): the menu's "Rebuild shaders". The start finds the
+-- fingerprint that failed before (phases 7/8), so nothing runs by itself; the
 -- rebuild runs anyway: it deletes mpv's own compiled shaders (a faked one
 -- stands in - a --vo=null player compiles nothing), clears the failure and
 -- warms everything while the video plays on. Leaves a stamp with another
--- display driver for phase 9.
+-- display driver for phase 10.
 local base = debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$')
 local H = dofile(base .. 'lib/harness.lua')
 local R = dofile(base .. 'lib/shader-cache.lua')
@@ -26,6 +26,6 @@ H.run(function()
 	H.eq('stamp: driver = the current one', (R.read_stamp() or {}).driver, (R.info.fingerprint or {}).driver)
 	H.eq('the video kept playing', mp.get_property_native('pause'), false)
 	H.check('lock, progress and args files cleaned up', #R.leftovers() == 0, table.concat(R.leftovers(), ', '))
-	-- phase 9 (idle): a new driver, for the warm-up it starts with no file
+	-- phase 10 (idle): a new driver, for the warm-up it starts with no file
 	R.write_stamp({ driver = '0.0.0.0-idle' })
 end)

@@ -28,3 +28,35 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   mpv's CI, and offered 20261208 (FastStream #940, closed). The owner's choice: FastStream's CI
   follows this repository's pin instead (FastStream's mpv-updates.yml reads main's
   `mpv-build.json`), and moves its own pin by itself once its CI passes with it.
+
+## 2026-12-10: the shader warm-up ran at nearly every start
+
+- The owner: the "Compiling shaders" bar came at almost every new mpv, also right after one
+  had finished, with nothing changed. Windows' PowerShell log (events 400/403 of host.ps1;
+  it starts at 11:49 that day) shows warm-ups starting at 14:20, 14:44 (ended with its
+  player), 14:46, 14:47 and 14:49, each for another player window, 14-18 s each, and one
+  ending 11:52.
+- The cache folder held 1,898 objects, 134,195,372 bytes: 22 KB under the 128 MiB at which
+  mpv cleans it itself (vo_gpu_next.c `cache_uninit`, at every VO uninit: objects summed,
+  most recently read first; every one past the limit that was unread for 24 h is deleted).
+  31 objects of exactly 3 MiB held 93 MiB of it (neither SPIR-V nor a Vulkan pipeline blob,
+  which the small objects are; what libplacebo keeps in them was not established), so one new
+  object crosses the limit by megabytes.
+- Reproduced on the RX 9070 XT with a copy of the folder (access times set 3 days back, one
+  fresh 1 MiB object added): a 1.5 s hidden playback with `--gpu-shader-cache-dir` on the
+  copy, and mpv's exit removed 59 objects ("Removing ... last used: 259211 seconds ago"),
+  1,899 -> 1,853 files. fingerprint.lua took any count below the stamp's as "part of the
+  shader cache was deleted" and ran a full warm-up; the few objects each warm-up and player
+  add put the folder over the limit again, and the next exit thinned it again. The check was
+  made when the cache was about 16 MB (2026-09), far from that limit.
+- Now a lower count is a reason only while mpv's objects add up to less than `MPV_TRIM_FLOOR`
+  (half of 128 MiB): what mpv's cleanup keeps is more than the limit minus the object that
+  crossed it (3 MiB here; a 16 MiB margin, first tried, would have looped again with a larger
+  object, deepseek-v4.1-flash's review). A cache cleared or mostly cleared still warms; a few
+  objects deleted by hand from a big one compile on first use, as mpv does anyway. The sizes
+  are summed only when the count fell (a stat of every object, 88 ms for 1,898 here). Test: shader-cache phase 3/11, a folder filled to 126 MiB with fewer objects
+  than stamped -> fresh; without the fix "reasons: files, got warming".
+- The Windows 11 26H2 upgrade installed new AMD drivers for both adapters on 2026-12-09 22:27
+  (32.0.32029.2010 and 32.0.21045.29003 appear first there in setupapi.dev.log): one full
+  warm-up for the driver is by design, and the new driver's pipeline blobs (keyed by its
+  pipelineCacheUUID) grew the folder beside the old ones until mpv's cleanup takes those.

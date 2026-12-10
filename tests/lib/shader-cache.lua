@@ -115,6 +115,53 @@ function R.write_stamp(changes)
 	f:close()
 end
 
+-- mpv's own objects in the folder (shader_<16 hex>), as main.lua counts them
+function R.count_objects()
+	local n = 0
+	for _, f in ipairs(utils.readdir(cache, 'files') or {}) do
+		if #f == 23 and f:match('^shader_%x+$') then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+-- The folder as mpv's own cleanup leaves it (fingerprint.lua MPV_TRIM_FLOOR): made-up 3 MiB objects (the
+-- size of the largest real ones) until mpv's objects add up to just under its 128 MiB limit. Named
+-- shader_7e57... so a later process finds them (R.remove_fill). Returns how many it wrote.
+local FILL_PREFIX = 'shader_7e57'
+function R.fill_to_mpv_limit()
+	local size, keep = 3 * 1024 * 1024, 126 * 1024 * 1024
+	local total = 0
+	for _, f in ipairs(utils.readdir(cache, 'files') or {}) do
+		if #f == 23 and f:match('^shader_%x+$') then
+			total = total + ((utils.file_info(R.path(f)) or {}).size or 0)
+		end
+	end
+	local chunk = string.rep('\0', 1024 * 1024)
+	local n = 0
+	while total + size <= keep do
+		n = n + 1
+		local f = assert(io.open(R.path(string.format('%s%012x', FILL_PREFIX, n)), 'wb'))
+		for _ = 1, size / #chunk do
+			f:write(chunk)
+		end
+		f:close()
+		total = total + size
+	end
+	return n
+end
+
+function R.remove_fill()
+	local removed = 0
+	for _, f in ipairs(utils.readdir(cache, 'files') or {}) do
+		if f:sub(1, #FILL_PREFIX) == FILL_PREFIX and os.remove(R.path(f)) then
+			removed = removed + 1
+		end
+	end
+	return removed
+end
+
 -- A made-up cache object, as mpv writes one per compiled shader - how the
 -- rebuild test fakes one (a --vo=null player compiles nothing).
 function R.fake_object()
