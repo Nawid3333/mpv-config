@@ -1,5 +1,5 @@
--- shader-cache (2/10): the stamp matches - no warm-up, and the check must not
--- delay the start. Leaves a stamp with another display driver for phase 3.
+-- shader-cache (2/11): the stamp matches - no warm-up, and the check must not
+-- delay the start. Leaves the folder as mpv's own cleanup leaves it, for phase 3.
 local base = debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$')
 local H = dofile(base .. 'lib/harness.lua')
 local R = dofile(base .. 'lib/shader-cache.lua')
@@ -17,5 +17,7 @@ H.run(function()
 		)
 	)
 
-	R.write_stamp({ driver = '0.0.0.0-test' })
+	-- phase 3: just under mpv's 128 MiB limit, with fewer objects than the stamp counted
+	H.info(string.format('filled the folder with %d objects of 3 MiB', R.fill_to_mpv_limit()))
+	R.write_stamp({ files = tostring(R.count_objects() + 40) })
 end)

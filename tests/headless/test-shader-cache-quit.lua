@@ -1,11 +1,11 @@
--- shader-cache (3/10): a different display driver means a full warm-up in the
+-- shader-cache (4/11): a different display driver means a full warm-up in the
 -- background. Quitting the player while it runs must end it: the runner checks
--- right after this phase that no host.ps1 or warm-up mpv is left, and phase 4
+-- right after this phase that no host.ps1 or warm-up mpv is left, and phase 5
 -- that no failure was recorded. The runner points this warm-up at a missing
 -- script, so it idles until killed - a warm-up that would run for minutes,
 -- without a race against a fast one finishing first.
 -- Leaves a stamp that differs only in the shaders and the mpv version, for
--- phase 4, and names a screen its sizes were drawn for (this player has none: the
+-- phase 5, and names a screen its sizes were drawn for (this player has none: the
 -- screen never counts as changed here).
 local base = debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$')
 local H = dofile(base .. 'lib/harness.lua')

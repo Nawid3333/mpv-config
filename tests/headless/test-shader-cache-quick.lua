@@ -1,8 +1,8 @@
--- shader-cache (4/10): only the mpv version and shaders/presets changed -> a
+-- shader-cache (5/11): only the mpv version and shaders/presets changed -> a
 -- quick check, which stops after its first clip when nothing needed
--- compiling, and updates the stamp. Also the other half of phase 3: quitting
+-- compiling, and updates the stamp. Also the other half of phase 4: quitting
 -- mid warm-up left no failure and no control files behind. Leaves a stamp
--- claiming more cache files than exist, for phases 5 and 6.
+-- claiming more cache files than exist, for phases 6 and 7.
 local base = debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$')
 local H = dofile(base .. 'lib/harness.lua')
 local R = dofile(base .. 'lib/shader-cache.lua')
@@ -23,7 +23,7 @@ end)
 
 H.run(function()
 	R.wait_playing(H)
-	H.check('quitting mid warm-up (phase 3) recorded no failure', not failed_at_start)
+	H.check('quitting mid warm-up (phase 4) recorded no failure', not failed_at_start)
 	R.wait_end(H)
 	H.eq('mpv updated, shaders changed: reasons', R.info.reasons, 'mpv+shaders')
 	H.eq('mpv updated, shaders changed: only a quick check', R.info.mode, 'quick')
@@ -39,7 +39,7 @@ H.run(function()
 	-- it drew no screen sizes: a stamp naming the screen it runs on would keep a new
 	-- screen from ever getting them
 	H.eq(
-		'a quick check keeps the screen the sizes were drawn for (phase 3: 1234x567)',
+		'a quick check keeps the screen the sizes were drawn for (phase 4: 1234x567)',
 		(R.read_stamp() or {}).display,
 		'1234x567'
 	)

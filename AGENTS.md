@@ -231,9 +231,11 @@ over half a frame. `user-data/gpu-toggles/applied` counts actions (keys, message
 each file's `file-loaded` re-evaluation, which the warm-up counts in) - the warm-up waits
 on it, so no other automatic re-apply may go through `entry()`. A change to the
 warm-up's matrix or shipped cases needs a `WARMUP_VERSION` bump in fingerprint.lua
-(that is what triggers a full warm-up). Accepted: a chain's first use in a process
-can make 0-4 frames late (its files parsed on the render thread); preloading chains
-at startup was rejected as a visible race.
+(that is what triggers a full warm-up). mpv deletes cache objects itself (unread for
+24 h, past 128 MiB, whenever a window closes): fewer files than stamped in a folder
+still holding half that is not stale (fingerprint.lua `MPV_TRIM_FLOOR`). Accepted: a
+chain's first use in a process can make 0-4 frames late (its files parsed on the
+render thread); preloading chains at startup was rejected as a visible race.
 
 ## Decisions - do not undo without the owner
 

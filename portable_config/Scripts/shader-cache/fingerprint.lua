@@ -38,14 +38,35 @@ function M.path(name)
 	return utils.join_path(M.cache_dir(), name)
 end
 
-function M.count_cache_files()
-	local n = 0
+-- mpv's own objects: shader_<16 hex>, the only files its cleanup counts and deletes.
+local function cache_objects()
+	local names = {}
 	for _, f in ipairs(utils.readdir(M.cache_dir(), 'files') or {}) do
 		if #f == 23 and f:match('^shader_%x+$') then
-			n = n + 1
+			names[#names + 1] = f
 		end
 	end
-	return n
+	return names
+end
+
+function M.count_cache_files()
+	return #cache_objects()
+end
+
+-- mpv cleans the folder itself (vo_gpu_next.c cache_uninit): whenever a window closes, it adds up its
+-- objects, most recently read first, and deletes every one past the first 128 MiB that was unread for
+-- 24 h. What stays is more than the limit minus the one object that crossed it (the largest here: 3 MiB),
+-- so a folder still holding half the limit lost its files to mpv's cleanup, not to someone clearing it.
+M.MPV_LIMIT = 128 * 1024 * 1024
+M.MPV_TRIM_FLOOR = M.MPV_LIMIT / 2
+
+function M.cache_bytes()
+	local dir, total = M.cache_dir(), 0
+	for _, f in ipairs(cache_objects()) do
+		local info = utils.file_info(utils.join_path(dir, f))
+		total = total + (info and info.size or 0)
+	end
+	return total
 end
 
 local function hash(s)
@@ -192,7 +213,8 @@ function M.compare(stamp, fp, files)
 			mode = 'full'
 		end
 	end
-	if (tonumber(stamp.files) or 0) > files then
+	-- summed only when the count fell (a stat of every file: ~90 ms for 1,900)
+	if (tonumber(stamp.files) or 0) > files and M.cache_bytes() < M.MPV_TRIM_FLOOR then
 		add('files', true)
 	end
 	if stamp.libplacebo ~= fp.libplacebo then
