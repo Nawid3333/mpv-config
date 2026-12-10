@@ -102,7 +102,6 @@ permissions:
   pull-requests: write # the pull request that offers a build
   issues: write # the failure issue
   actions: write # start regression-tests.yml on the branch
-  statuses: write # the pull request's "GPU tier (local)" check (gpu-flag.ps1)
 
 concurrency:
   group: mpv-auto-update
@@ -582,7 +581,7 @@ jobs:
               printf -- '- Release: https://github.com/%s/releases/tag/%s\n' "$UPSTREAM" "$latest"
               printf -- '- The change: `mpv-build.json` pins %s instead of %s, and nothing else.\n' "$latest" "$pinned"
               printf -- '- mpv'"'"'s own CI on its commit %s: %s.\n' "$upstream_sha" "$upstream_ci"
-              printf -- '- What the suite does NOT cover: it runs static + headless on a runner with no GPU (`--vo=null`), so hardware decoding (Vulkan, d3d11va) and the renderer are untested. When mpv'"'"'s video output, libplacebo or FFmpeg'"'"'s D3D11 decoding changed, the title starts with `[GPU: ...]`, a comment lists what, and the check **GPU tier (local)** waits for `pwsh tests\\try-gpu.ps1 -Pr <this pull request>` on your PC (no mpv open). The build reaches your PC when you merge this and run `updater.bat`.\n\n'
+              printf -- '- What the suite does NOT cover: it runs static + headless on a runner with no GPU (`--vo=null`), so hardware decoding (Vulkan, d3d11va) and the renderer are untested. To try it on your GPU first (optional): `pwsh tests\\try-gpu.ps1 -Pr <this pull request>` on your PC, no mpv open. The build reaches your PC when you merge this and run `updater.bat`.\n\n'
               printf 'This pull request keeps up: a newer build that passes moves here, and the title says which. Closing it skips this build; the next one that passes opens a new pull request.\n'
             } > "$RUNNER_TEMP/pr.md"
             # The pull request as it is now: the owner may have merged or closed it while
@@ -608,16 +607,6 @@ jobs:
               fi
               pr=${url##*/}
               echo "Opened #$pr for $latest."
-            fi
-            # What of the new build the suite could not test (no GPU): the title, a
-            # comment and the pending check "GPU tier (local)" (.github/scripts/gpu-flag.ps1).
-            # A pull request this token opens starts no gpu-flag.yml run, so it is called here.
-            # Failed, it must not leave the pull request looking checked: the GPU check
-            # waits then, as for a build that changed the GPU pipeline.
-            if ! pwsh .github/scripts/gpu-flag.ps1 -Pr "$pr"; then
-              echo "::warning::gpu-flag.ps1 failed on #$pr: the GPU check is set to pending instead."
-              gh api -X POST "repos/$GH_REPO/statuses/$commit" -f state=pending -f 'context=GPU tier (local)' \
-                -f "description=Not classified (gpu-flag.ps1 failed): pwsh tests\\try-gpu.ps1 -Pr $pr on the PC" > /dev/null || true
             fi
             # Failed builds' branches stay until a build passes; every mpv/*
             # branch can go once one has.
