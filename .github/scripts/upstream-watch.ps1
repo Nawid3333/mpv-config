@@ -116,7 +116,7 @@ function Get-Watch([hashtable]$Rec) {
         & $add 'PSScriptAnalyzer' $psa (Test-NewerVersion $Rec['PSScriptAnalyzer'].Recorded $psa) "https://www.powershellgallery.com/packages/PSScriptAnalyzer/$psa" 'move $version in powershell-lint.yml, then fix what the new rules find'
     }
     catch { & $fail 'PSScriptAnalyzer' $_.Exception.Message }
-    & $tag 'stylua' 'JohnnyMorganz/StyLua' 'move version: in lint-lua.yml and stylua.targetReleaseVersion in .vscode/settings.json, reformat with it'
+    & $tag 'stylua' 'JohnnyMorganz/StyLua' 'move version: in lint-lua.yml, reformat with it (the editor takes the latest by itself)'
     & $tag 'uosc' 'tomasklaen/uosc' 'update the folder, re-apply every "Local change" (AGENTS.md lists them)'
     & $commit 'thumbfast' 'po5/thumbfast' 'thumbfast.lua' 'take its new commits into thumbfast.lua, keep every "Local change" (THIRD-PARTY-NOTICES.md lists them)'
     & $commit 'autoload.lua' 'mpv-player/mpv' 'TOOLS/lua/autoload.lua' 'offered on a pull request (autoload-update)'

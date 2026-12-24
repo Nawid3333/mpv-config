@@ -5,11 +5,12 @@ name: Lua lint
 # a quick edit on GitHub, an agent - cannot silently drift the code style.
 # Vendored Lua (uosc, thumbfast, autoload, lua-api) is excluded by .styluaignore.
 #
-# The stylua version is PINNED, the same one .vscode/settings.json gives the
-# editor (stylua.targetReleaseVersion): an unpinned "latest" can start formatting
-# differently overnight and fail a push for no reason of ours. Moved by hand, both
-# together, with the code reformatted by the new version: upstream-watch.yml's issue
-# says when StyLua has a newer one (this workflow's token may not push a change here).
+# The stylua version is PINNED here: an unpinned "latest" can start formatting
+# differently overnight and fail a push for no reason of ours. Moved by hand, with the
+# code reformatted by the new version: upstream-watch.yml's issue says when StyLua has a
+# newer one (this workflow's token may not push a change here). The editor follows the
+# latest (stylua.targetReleaseVersion in .vscode/settings.json), so nobody has to move it
+# there; until the pin follows, a file saved in the editor can be formatted differently.
 #
 # lua-language-server: its diagnostics (an undefined global, an unused local, a call
 # with the wrong arguments) over every Lua file, which AGENTS.md asks for before each
