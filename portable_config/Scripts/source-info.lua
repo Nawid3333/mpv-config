@@ -238,7 +238,11 @@ local function build_menu(update)
 		callback = { script_name, 'menu-callback' },
 	})
 	if json then
-		mp.commandv('script-message-to', 'uosc', update and 'update-menu' or 'open-menu', json)
+		if update then
+			mp.commandv('script-message-to', 'uosc', 'update-menu', json)
+		else
+			mp.commandv('script-message-to', 'uosc', 'open-menu', json)
+		end
 	else
 		msg.error('source menu JSON: ' .. tostring(err))
 	end
