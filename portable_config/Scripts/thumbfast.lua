@@ -1420,7 +1420,7 @@ local function move_file(from, to)
 end
 
 local function check_new_thumb()
-	-- the slave might start writing to the file after checking existance and
+	-- the slave might start writing to the file after checking existence and
 	-- validity but before actually moving the file, so move to a temporary
 	-- location before validity check to make sure everything stays consistant
 	-- and valid thumbnails don't get overwritten by invalid ones

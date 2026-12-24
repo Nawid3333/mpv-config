@@ -51,7 +51,7 @@ jobs:
       - uses: JohnnyMorganz/stylua-action@76fd70c03e6340ceaf673366712db9b20560b402 # v5.0.0
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          version: v2.6.0
+          version: v2.7.0
           args: --check .
 
   lua-language-server:
@@ -59,8 +59,8 @@ jobs:
     timeout-minutes: 10
     env:
       # not "version:" - upstream-watch.ps1 reads the one such line in this file as stylua's
-      LLS_VERSION: 3.19.2
-      LLS_SHA256: 93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947
+      LLS_VERSION: 3.19.4
+      LLS_SHA256: a43117ea088ff99c5b312e57c2d491d5fe4d31c9014550778d95aee1e356a558
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
