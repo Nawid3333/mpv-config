@@ -27,7 +27,7 @@ H.run(function()
 	if phase == 'surround' then
 		return surround()
 	end
-	local tmp = os.getenv('TEMP') or os.getenv('TMP') or '.'
+	local tmp = H.root:gsub('/', '\\') -- this run's own folder: two suites at once must not share the files
 	local flag = tmp .. '\\subsync-analyser-failed-once'
 	local cmd_path = tmp .. '\\subsync-analyser.cmd'
 	local args_path = tmp .. '\\subsync-analyser-args.txt'
