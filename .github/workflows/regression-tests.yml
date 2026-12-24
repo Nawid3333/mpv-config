@@ -148,7 +148,8 @@ jobs:
             code=true
             echo "No range to compare ($EVENT${range:+, $range failed}): the suite runs." >> "$GITHUB_STEP_SUMMARY"
           else
-            others=$(printf '%s\n' "$files" | grep -Ev '(\.md$)|(^doc/)|(^$)' || true)
+            # THIRD-PARTY-NOTICES.md is no mere text: the static tier checks the files' SHA-256 against it.
+            others=$(printf '%s\n' "$files" | awk '$0 == "THIRD-PARTY-NOTICES.md" || !/(\.md$)|(^doc\/)|(^$)/' || true)
             if [ -n "$others" ]; then
               code=true
               { echo "Changed beyond docs: the suite runs."; echo '```'; echo "$others" | head -50; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

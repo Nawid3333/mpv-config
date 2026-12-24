@@ -53,4 +53,25 @@ H.run(function()
 		mp.get_property_native('sub-visibility'),
 		true
 	)
+
+	-- another video's subtitles, whose name only begins alike (clip.mkv, clip2.srt), are not this one's
+	local function write_srt(path)
+		local f = assert(io.open(path, 'w'))
+		f:write('1\n00:00:01,000 --> 00:00:05,000\na line\n')
+		f:close()
+	end
+	local other, own = H.media_path('plain/clip2.srt'), H.media_path('plain/clip.en.srt')
+	write_srt(other)
+	H.load(H.media_path('plain/clip.mkv'))
+	H.key('c', 0.4)
+	H.check("another video's subtitles are not taken", first_sub() == nil, (first_sub() or {})['external-filename'])
+	write_srt(own)
+	H.key('c', 0.4)
+	H.check(
+		"the video's own with a language are",
+		((first_sub() or {})['external-filename'] or ''):find('clip.en.srt', 1, true) ~= nil,
+		(first_sub() or {})['external-filename']
+	)
+	os.remove(other)
+	os.remove(own)
 end)

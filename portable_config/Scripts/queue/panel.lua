@@ -566,7 +566,7 @@ return function(actions)
 		end
 	end
 
-	local function on_up()
+	local function release()
 		catch_up()
 		local was, drag = pressed, dragging
 		pressed, dragging = nil, nil
@@ -596,6 +596,19 @@ return function(actions)
 			actions.play(hit.id)
 		end
 		draw()
+	end
+
+	local function on_up()
+		release()
+		-- Let go outside the list (a click thought better of, a drag dropped there): the leave timer ran out while the
+		-- button was down and closed nothing, so the pointer's leaving counts from here.
+		if expanded and not inside(pointer) then
+			over = false
+			set_section(false)
+			if not leave_timer then
+				leave_timer = mp.add_timeout(LEAVE_SECONDS, collapse)
+			end
+		end
 	end
 
 	local function on_wheel(step)

@@ -1321,12 +1321,41 @@ mp.register_script_message('publish-quality', function()
 end)
 
 -- Every file load re-applies: Auto follows the content type, a named choice stays across files.
+local file_is_loaded = false
+local picked_for = nil -- the picture's size the chain was last picked for, as "<w>x<h>"
+
+local function picture_size()
+	local w, h = mp.get_property_number('width'), mp.get_property_number('height')
+	return w and h and w > 0 and h > 0 and (w .. 'x' .. h) or nil
+end
+
 mp.register_event(
 	'file-loaded',
 	entry(function()
+		file_is_loaded = true
+		picked_for = picture_size()
 		apply_upscale(false)
 	end)
 )
+mp.register_event('end-file', function()
+	file_is_loaded = false
+end)
+
+-- A quality switched inside a stream (faststream-quality.lua: an HLS or YouTube edition, a DASH track) changes the
+-- picture's size without a file-loaded, and the chain, the Auto sharpness and the measurement go by that size. Not
+-- through entry(): it is no action, and the warm-up waits on their count.
+mp.observe_property('video-params', 'native', function()
+	local size = file_is_loaded and picture_size() or nil
+	if not size or size == picked_for then
+		return
+	end
+	picked_for = size
+	forget_display_scale()
+	if upscale_mode ~= 0 then
+		apply_upscale(false)
+	end
+	update_menus()
+end)
 
 -- Initial button state: not through entry(), whose count the warm-up waits on.
 -- Sent again every half second until uosc has it (at most 10 s).

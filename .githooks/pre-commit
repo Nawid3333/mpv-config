@@ -101,7 +101,8 @@ if [ -n "$hits" ]; then
 fi
 list=$(private_words)
 if [ -n "$list" ]; then
-	names=$(git diff --cached --name-only --no-renames --diff-filter=AMT "$against")
+	# quotePath: a name with an umlaut as it is, not as "M\303\274ller.txt", which no word is found in
+	names=$(git -c core.quotePath=false diff --cached --name-only --no-renames --diff-filter=AMT "$against")
 	hits=$(printf '%s\n%s\n' "$names" "$lines" | grep -n -i -F -e "$list" | head -5)
 	if [ -n "$hits" ]; then
 		refuse "an added line or file name holds a word from .git/info/private-words:" "$hits"

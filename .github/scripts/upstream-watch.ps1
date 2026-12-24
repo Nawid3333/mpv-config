@@ -153,12 +153,20 @@ function Format-Report($Rows, [hashtable]$Offers = @{}) {
 
 # One rolling pull request for an item kept unchanged from upstream: $Offer.Write puts the new files in place and moves their notice row; the branch, made
 # from $Base, is pushed, the workflows started on it, the pull request opened or brought up to
-# date. A branch whose THIRD-PARTY-NOTICES.md holds $Offer.Offered offers this version already:
-# its pull request is open, or was closed unmerged, which skips the version until a newer one
-# comes. The pull request's link, or $null.
+# date. A branch whose THIRD-PARTY-NOTICES.md holds $Offer.Offered under an open pull request
+# offers this version already. One closed unmerged (its title names the version) skips that
+# version until a newer one comes; the closed pull request is the record, not the branch, which a
+# run that failed half-way leaves behind and mpv-update-closed.yml deletes. The pull request's
+# link, or $null.
 function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     $branch = $Offer.Branch
-    $pr = Get-First (Invoke-GhJson @('pr', 'list', '--repo', $Repo, '--state', 'open', '--head', $branch, '--json', 'number,url'))
+    $prs = @(Invoke-GhJson @('pr', 'list', '--repo', $Repo, '--state', 'all', '--head', $branch, '--limit', '100', '--json', 'number,url,state,title'))
+    $pr = Get-First ($prs | Where-Object state -EQ 'OPEN')
+    $refused = Get-First ($prs | Where-Object { $_.state -eq 'CLOSED' -and $_.title -eq $Offer.Title })
+    if (-not $pr -and $refused) {
+        Write-Host "$($Offer.Title): $($refused.url) was closed unmerged, skipped until a newer one."
+        return $null
+    }
     $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GH_TOKEN"))
     # through git's environment, not its command line, where any process could read it (git-lfs
     # reads the same configuration for the upload)
@@ -166,11 +174,11 @@ function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     $env:GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader'
     $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
     git -C $Root fetch -q --depth=1 origin "refs/heads/$branch" 2>$null
-    if (-not $LASTEXITCODE) {
+    if (-not $LASTEXITCODE -and $pr) {
         $offered = git -C $Root show "FETCH_HEAD:THIRD-PARTY-NOTICES.md" | Out-String
         if ($offered.Contains($Offer.Offered)) {
-            Write-Host "Branch $branch offers $($Offer.Version) already$($pr ? " ($($pr.url))" : ' (its pull request was closed unmerged: skipped until a newer one)')."
-            return $pr ? $pr.url : $null
+            Write-Host "Branch $branch offers $($Offer.Version) already ($($pr.url))."
+            return $pr.url
         }
     }
     git -C $Root config user.name 'github-actions[bot]'

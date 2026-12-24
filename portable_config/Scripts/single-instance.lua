@@ -196,7 +196,20 @@ local function start_window()
 		args = args,
 		detach = true,
 		playback_only = false,
-	}, function() end)
+	}, function(ok, res)
+		if ok and type(res) == 'table' and (res.error_string or '') == '' then
+			return
+		end
+		mp.commandv(
+			'script-message-to',
+			'notify',
+			'show',
+			'single-instance-failed',
+			'The new window did not open',
+			'mpv-single.exe could not be started',
+			'6'
+		)
+	end)
 	publish()
 end
 

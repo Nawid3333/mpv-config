@@ -103,7 +103,7 @@ mpv when it is older than FastStream's release (on its own Node.js; never a down
 `.github/workflows/mpv-auto-update.yml` offers each new build that passes the suite
 as ONE rolling pull request (`mpv-update`); CI has no GPU, so the owner merges it.
 Closed unmerged, that build is never offered again (the closed pull request is the
-record), only a newer one; `mpv-update-closed.yml` deletes its branch, as a merge does.
+record), only a newer one; `mpv-update-closed.yml` deletes its branch, as a merge does (the two rolling ones of upstream-watch.yml too).
 FastStream's CI follows main's pin (its `mpv-updates.yml` reads `tag`, `asset` and `sha256`
 here): keep those fields. Issues come only for what needs the owner (a suite failure, a
 workflow's own failure), never for a build that is just not offered.
@@ -164,6 +164,7 @@ no size and mpv ends the file; a static check refuses `--window-minimized`); fil
 | `faststream-episodes.lua` | previous/next episode and autoplay buttons while the helper follows the window; the media key Next (`next`): the queue's first, else the playlist's next, else the next episode only with autoplay on |
 | `faststream-offer.lua` | FastStream's offer while a window plays: banners "Play here" / "Add to queue" (when the offer brings its texts and `queue/` runs) / "Play in a new window", smaller than other banners (`faststream-offer`, `faststream-offer-cancel`), the click answered as `faststream-choice` (no click: queue where its banner shows, else none); loads and pauses nothing (the extension loads); marker `user-data/faststream/offer`; the ask-where button off: answered here at once, no banner |
 | `queue/` | what waits behind what plays (`main.lua`): FastStream's "Add to queue" (`add-stream`) and Explorer's (`add-files`), right behind the current entry, put back after a `loadfile replace`; a countdown before each (FastStream's autoplay seconds; Space stops it); the "Up next" card bottom right under the volume slider (`panel.lua`: the queue's first item, else the playlist's next local file; with the UI, in the last 5 s, a peek when something is queued; a frame or cover from a hidden mpv, `picture.lua`; a song's card in music-info's panel; the list on hover: click plays, x removes, Clear, drag reorders); `user-data/queue`, `user-data/faststream/queue` |
+| `faststream-hls.lua` | a FastStream stream mpv read as a playlist (ffmpeg could not open its HLS master as a whole; end-file `redirect`, one entry per variant) is put back as one stream under the address sent: the stream again, else its first variant that opens; `user-data/faststream-hls` |
 | `faststream-quality.lua` | the one Quality button and menu (uosc's own `stream-quality` is not in the bar): the page's files (`fs-quality=` fragment item, FastStream host 12+; loadfile from the same second, http(s) only), else the stream's own variants - mpv makes an HLS master's and YouTube's (ytdl_hook `all_formats`) editions, switched in place as a file-local `edition` (uosc's Editions button hides meanwhile), DASH's tracks (file-local `vid`); one row per height |
 | `source-info.lua` | the source button: stream URL, original URL, site page; copy/open |
 | `notify.lua` | the only drawer of messages: banners top right (speed: top left) |
@@ -367,5 +368,5 @@ runs both on every push and pull request (lls pinned with its SHA-256 in lint-lu
 
 ## Open items
 
-`TODO.md`: leads from the review of 2026-11-26, not reproduced yet. A new open item or hand
+`TODO.md`: leads not reproduced yet, and looks by hand. A new open item or hand
 test goes there; finished work goes to doc/history.

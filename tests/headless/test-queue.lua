@@ -294,6 +294,39 @@ H.run(function()
 	end, false)
 	H.eq('... what plays plays on', mp.get_property('path'), A)
 
+	-- a click thought better of: pressed on a row's x, the pointer slid out of the list, held there, let go. The list
+	-- closes and uosc's bar goes, as after any other leaving; it stayed open over the film
+	mp.commandv('script-message-to', 'queue', 'add-files', C)
+	H.check(
+		'one queued for a cancelled click: the panel peeks',
+		H.wait_until(function()
+			return panel().shown == true and hit('card') ~= nil
+		end, 3)
+	)
+	point(middle(hit('card')))
+	H.expect('... its list opens', function()
+		return panel().expanded
+	end, true)
+	point(middle(hit('row', id_of(title_of(C)))))
+	H.check(
+		'... the row shows its x',
+		H.wait_until(function()
+			return hit('remove', id_of(title_of(C))) ~= nil
+		end, 2)
+	)
+	point(middle(hit('remove', id_of(title_of(C)))))
+	mp.commandv('keydown', 'MBTN_LEFT')
+	H.sleep(0.1)
+	point(200, 150)
+	H.sleep(0.7)
+	mp.commandv('keyup', 'MBTN_LEFT')
+	H.expect('a press let go outside the list: the list closes', function()
+		return panel().expanded
+	end, false, nil, 3)
+	H.eq('... and removes nothing', titles(), title_of(C))
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... cleared', count, 0)
+
 	-- the keep-open the queue replaced comes back, not the global one: FastStream's helper holds a stream at its end
 	-- for autoplay with a file-local keep-open of its own
 	mp.set_property('file-local-options/keep-open', 'no')
@@ -337,4 +370,15 @@ H.run(function()
 	H.expect('... which then plays', function()
 		return mp.get_property('path')
 	end, B, nil, 8)
+
+	-- mpv gone idle on a file that did not open, its entry still in the playlist: what is queued then plays at once
+	mp.commandv('loadfile', H.media_path('no-such-file.mkv'), 'replace')
+	H.expect('a file that does not open: mpv idles', function()
+		return mp.get_property_native('idle-active')
+	end, true, nil, 8)
+	H.info('playlist-count while idle: ' .. tostring(mp.get_property_number('playlist-count')))
+	mp.commandv('script-message-to', 'queue', 'add-files', C)
+	H.expect('queued on an idle mpv: it plays', function()
+		return mp.get_property('path')
+	end, C, nil, 5)
 end)
