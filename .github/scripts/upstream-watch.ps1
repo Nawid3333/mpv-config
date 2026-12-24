@@ -174,7 +174,9 @@ function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     $env:GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader'
     $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
     git -C $Root fetch -q --depth=1 origin "refs/heads/$branch" 2>$null
-    if (-not $LASTEXITCODE -and $pr) {
+    # A title still naming an older version: the run that pushed this one broke off before the rest. Done again, as the
+    # title is the record once the pull request is closed.
+    if (-not $LASTEXITCODE -and $pr -and $pr.title -eq $Offer.Title) {
         $offered = git -C $Root show "FETCH_HEAD:THIRD-PARTY-NOTICES.md" | Out-String
         if ($offered.Contains($Offer.Offered)) {
             Write-Host "Branch $branch offers $($Offer.Version) already ($($pr.url))."

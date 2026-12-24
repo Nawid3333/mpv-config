@@ -67,6 +67,9 @@ H.run(function()
 		return f ~= nil
 	end, true, nil, 10)
 	H.sleep(phase == 'stalls' and 4 or 2)
+	if phase == 'stalls' then
+		H.eq('... the read without an end was stopped, and counts as failed', state().failures, 1)
+	end
 	H.eq('... and nothing more is read while the panel stays open', (state().bins or 0) <= 1, true)
 	H.key('t')
 	H.expect('t closes the panel', function()
@@ -84,7 +87,7 @@ H.run(function()
 	end
 	H.check(
 		'the analyser gets the demuxer options the stream plays with',
-		args:find('--demuxer-lavf-o=protocol_whitelist=[file,http]', 1, true) ~= nil,
+		args:find('--demuxer-lavf-o-append=protocol_whitelist=file,http', 1, true) ~= nil,
 		args:sub(-300)
 	)
 	H.key('t')

@@ -282,9 +282,10 @@ end
 
 ---@param stream HlsStream
 ---@param ids table<integer, boolean>
-local function take_back(stream, ids)
+---@param hook table|nil a load of these entries held back already
+local function take_back(stream, ids, hook)
 	taken_back = taken_back + 1
-	pending = { stream = stream, ids = ids, hooks = {}, tries_left = 25 }
+	pending = { stream = stream, ids = ids, hooks = { hook }, tries_left = 25 }
 	put_back()
 	if pending then
 		-- the queue is at it: within milliseconds, at most half a second
@@ -320,6 +321,26 @@ mp.add_hook('on_load', 40, function(hook)
 		-- format holds for every file ffmpeg opens for this entry, and they would not open as HLS.
 		mp.set_property('file-local-options/demuxer-lavf-format', 'hls')
 	end
+end)
+
+-- What was put back does not open at all this time (the server refuses it; a variant's address is dead): no redirect
+-- comes then, so what is next in its turn is opened from here, before mpv ends the entry and goes on to the next one.
+-- Before ytdl_hook's (10), which would ask yt-dlp about it first.
+mp.add_hook('on_load_fail', 5, function(hook)
+	local id = playing_entry()
+	local stream = id and mended[id]
+	if not id or not stream or pending then
+		return
+	end
+	if not stream.tries[stream.at + 1] then
+		publish(stream, 'failed') -- mpv ends it as an error, which source-info.lua's banner says
+		return
+	end
+	mended[id] = nil
+	stream.at = stream.at + 1
+	msg.info(('did not open: try %d of %d'):format(stream.at, #stream.tries))
+	hook:defer()
+	take_back(stream, { [id] = true }, hook)
 end)
 
 mp.register_event('end-file', function(event)

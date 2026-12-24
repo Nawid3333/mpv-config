@@ -264,4 +264,14 @@ H.run(function()
 	H.expect('... still lifted', pos, 100 - (705.6 - 490) / 720 * 100, 0.05)
 	mp.set_property_native('user-data/subtitle-sync', { open = false })
 	H.expect('... and 100 once the panel closed', pos, 100, 0.001)
+	-- and from 100, where the user's position does not change
+	mp.set_property_native(
+		'user-data/subtitle-sync',
+		{ open = true, panel = { x0 = 14, y0 = 500, x1 = 1266, y1 = 612 } }
+	)
+	H.expect('sync panel open at 100: lifted', pos, 100 - (705.6 - 490) / 720 * 100, 0.05)
+	mp.commandv('set', 'sub-pos', '100')
+	H.expect('Reset there: lifted again', pos, 100 - (705.6 - 490) / 720 * 100, 0.05)
+	mp.set_property_native('user-data/subtitle-sync', { open = false })
+	H.expect('... and 100 once the panel closed', pos, 100, 0.001)
 end)

@@ -552,13 +552,9 @@ local function analyser_args(src, t0, t1)
 		args[#args + 1] = '--demuxer=' .. demuxer
 	end
 	for _, name in ipairs({ 'demuxer-lavf-o', 'stream-lavf-o' }) do
-		local items = {}
 		for key, value in pairs(mp.get_property_native(name) or {}) do
-			items[#items + 1] = key .. '=[' .. tostring(value) .. ']'
-		end
-		if #items > 0 then
-			table.sort(items)
-			args[#args + 1] = '--' .. name .. '=' .. table.concat(items, ',')
+			-- one at a time: -append takes a value as it is, commas and brackets included
+			args[#args + 1] = '--' .. name .. '-append=' .. key .. '=' .. tostring(value)
 		end
 	end
 	args[#args + 1] = '--'
@@ -1062,6 +1058,7 @@ local function publish()
 		first_cue = subs.cues[1] and subs.cues[1].s or nil,
 		audio = audio.error and 'error' or (audio.count > 0 and 'ready' or (audio_source() and 'reading' or 'none')),
 		bins = audio.count,
+		failures = audio.failures,
 		onsets = active and onsets() or {},
 		ffmpeg = ffmpeg_exe and true or false,
 	}

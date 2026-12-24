@@ -166,6 +166,7 @@ end)
 
 -- Its subtitle files are no part of the playlist, only of its options: queue/main.lua names those of what waits.
 local waiting_files = {} -- [file] = true: private subtitle files of queued streams not loaded yet
+local leaving_files = {} -- [file] = true: out of the queue, removed in a moment
 
 ---@return table<string, boolean>
 local function queued_files()
@@ -185,9 +186,10 @@ mp.observe_property('user-data/queue', 'native', function()
 	local now = queued_files()
 	for file in pairs(waiting_files) do
 		if not now[file] then
-			waiting_files[file] = nil
+			waiting_files[file], leaving_files[file] = nil, true
 			-- a moment later, as above; one that plays by then is the file's own
 			mp.add_timeout(LEFT_SECONDS, function()
+				leaving_files[file] = nil
 				if not queued_files()[file] and not files[file] then
 					remove_subtitle(file)
 				end
@@ -210,8 +212,10 @@ mp.register_event('shutdown', function()
 	for dir in pairs(waiting) do
 		folders[dir] = true
 	end
-	for file in pairs(waiting_files) do
-		files[file] = true
+	for _, left in ipairs({ waiting_files, leaving_files }) do
+		for file in pairs(left) do
+			files[file] = true
+		end
 	end
 	remove_all_but(nil, {})
 end)

@@ -121,3 +121,8 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   hooks see a private word with an umlaut in a file name; a change of THIRD-PARTY-NOTICES.md runs
   the suite; the static guards read every own Lua file, folders too. try-gpu.ps1 records a device
   lost in the warm-up and gpu-warm-cache fails without a result: both by reading, not run.
+- CodeRabbit read the pull request: nine of its eleven findings were real and are fixed. The one that
+  mattered: a stream put back that then ended in an error (not in a redirect) stopped there, with
+  variants left to try. By reading only: the queue putting a second copy of an item in when a
+  replace came between two of them (not seen in 24 rounds with the old code), and the screen's size
+  compared after another player's warm-up (headless mpv has no screen).

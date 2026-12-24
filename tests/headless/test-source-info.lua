@@ -306,6 +306,15 @@ H.run(function()
 	H.expect("... whose links are not the last file's any more", function()
 		return (mp.get_property_native('user-data/source-info/links') or {}).page
 	end, nil, nil, 3)
+	-- the menu itself, not only what the script says of it: its first row, copied with the menu's own key
+	H.eq('... the menu is still open', menu_type(), 'source-menu')
+	mp.set_property('clipboard/text', 'nothing copied')
+	H.sleep(0.3)
+	H.key('HOME')
+	H.key('ctrl+c')
+	H.expect("... and its first row is the new file's", function()
+		return ((clipboard() or ''):gsub('\\', '/')):sub(-#'plain/clip.mkv')
+	end, 'plain/clip.mkv', nil, 3)
 	if menu_type() then
 		close_menu()
 	end

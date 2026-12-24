@@ -225,6 +225,9 @@ local function finished(res)
 	publish(result, { seconds = seconds, summary = summary })
 end
 
+local check_screen -- (below)
+local playing = false
+
 local function start_warmup()
 	if state ~= 'stale' then
 		return
@@ -240,7 +243,11 @@ local function start_warmup()
 	elseif info.reasons ~= 'manual' then
 		local _, mode = fingerprint.compare(fingerprint.read(fingerprint.STAMP), fp, fingerprint.count_cache_files())
 		if not mode then
-			return publish('fresh')
+			publish('fresh')
+			if playing then
+				check_screen() -- the other player's screen may be another size
+			end
+			return
 		end
 	end
 	ensure_cache_dir()
@@ -331,7 +338,6 @@ local function start_warmup()
 end
 
 -- The warm-up waits for the first video to play; opened with nothing to play, it warms after a moment of idle.
-local playing = false
 local function when_playing()
 	mp.add_timeout(opts.start_delay, start_warmup)
 end
@@ -344,7 +350,7 @@ local function when_idle()
 	end)
 end
 
-local function check_screen()
+function check_screen()
 	-- a warm-up that failed for this fingerprint is not retried for a new screen
 	-- either, as for every other reason; Rebuild shaders in the menu still runs it
 	if fingerprint.same(fingerprint.read(fingerprint.FAILED), fp) then

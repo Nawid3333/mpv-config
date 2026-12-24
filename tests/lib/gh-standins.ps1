@@ -82,6 +82,8 @@ $got = & $offerNow '[]'
 Write-Case '... and again when a run left the branch but no pull request' ($got -eq 'create') $got
 $got = & $offerNow '[{"number":1,"url":"u","state":"OPEN","title":"file: 2"}]'
 Write-Case '... not when an open one offers it' ($got -eq '') $got
+$got = & $offerNow '[{"number":1,"url":"u","state":"OPEN","title":"file: 1"}]'
+Write-Case '... but one whose title still names the older version is brought up to date' ($got -eq 'edit') $got
 $null = & git -C $clone push -q origin --delete rolling 2>&1
 $got = & $offerNow '[{"number":1,"url":"u","state":"CLOSED","title":"file: 2"}]'
 Write-Case '... nor when it was closed unmerged, its branch deleted' ($got -eq '') $got

@@ -157,6 +157,18 @@ H.run(function()
 	H.eq('the stream itself opened', state().try, 1)
 	H.expect('with its qualities', quality_rows, 2, nil, 5)
 
+	-- 4b. The stream put back is refused, the next variant's address is dead (errors, no playlists), the one after has
+	-- no segment: each time what is next in its turn, until one plays.
+	local refused = 'fs-hls-refused.m3u8' .. TAGS
+	mapped[refused] = function(n)
+		return n == 1 and 'variants/broken-most.m3u8' or 'variants/absent.m3u8'
+	end
+	send(refused, { ['force-media-title'] = 'Made-up episode 2' })
+	one_stream('the stream refused the second time', refused)
+	H.eq('the variant that loads opened', state().try, 4)
+	H.eq('its picture', mp.get_property_number('video-params/h'), 360)
+	H.eq('the title came along', mp.get_property('media-title'), 'Made-up episode 2')
+
 	-- 5. Something queued behind what plays stays queued behind the stream put back.
 	mp.commandv('script-message-to', 'queue', 'add-files', H.media_path('second/clip2.mkv'))
 	H.expect('a file is queued', function()
@@ -182,17 +194,19 @@ H.run(function()
 	-- scripts at one playlist. An entry taken out by its place once was the queued file (CI, 2026-12-24).
 	local lost = {}
 	for round = 1, 12 do
+		-- two: a replace between them leaves the second one there while the first is gone
 		mp.commandv('script-message-to', 'queue', 'add-files', H.media_path('second/clip2.mkv'))
+		mp.commandv('script-message-to', 'queue', 'add-files', H.media_path('plain/clip.mkv'))
 		H.wait_until(function()
-			return (mp.get_property_native('user-data/queue') or {}).count == 1
+			return (mp.get_property_native('user-data/queue') or {}).count == 2
 		end, 5)
 		local name = ('fs-hls-round%d.m3u8'):format(round) .. TAGS
 		mapped[name] = always(round % 2 == 0 and 'variants/broken-first.m3u8' or 'variants/broken-last.m3u8')
 		mp.command_native({ name = 'loadfile', url = name, flags = 'replace' })
 		local function whole()
 			return plays(name)
-				and mp.get_property_number('playlist-count') == 2
-				and (mp.get_property_native('user-data/queue') or {}).count == 1
+				and mp.get_property_number('playlist-count') == 3
+				and (mp.get_property_native('user-data/queue') or {}).count == 2
 				and (mp.get_property('playlist/1/filename') or ''):find('clip2.mkv', 1, true) ~= nil
 		end
 		H.wait_until(whole, 8)
@@ -209,7 +223,11 @@ H.run(function()
 			return (mp.get_property_native('user-data/queue') or {}).count == 0
 		end, 5)
 	end
-	H.check('twelve times over, the queued file is still there and nothing else', #lost == 0, table.concat(lost, '; '))
+	H.check(
+		'twelve times over, the queued files are still there and nothing else',
+		#lost == 0,
+		table.concat(lost, '; ')
+	)
 
 	-- 6. A file that is not FastStream's keeps mpv's reading: a playlist is the user's to open.
 	local before = state().taken_back

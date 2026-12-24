@@ -234,7 +234,8 @@ local function insert(item, index)
 end
 
 --- Puts every item back behind the entry that plays, after a replace. Another replace can come while it does
---- (faststream-hls.lua puts a stream back within milliseconds): what went in by then is gone too, and goes in again.
+--- (faststream-hls.lua puts a stream back within milliseconds): what went in before it is gone too and goes in again,
+--- what went in after it is there already.
 ---@param list QueueItem[]
 ---@return QueueItem[] the items that are in the playlist now
 local function insert_all(list)
@@ -244,9 +245,11 @@ local function insert_all(list)
 		if not current then
 			return kept -- between two files: the next look at the playlist goes on
 		end
-		local inserted = {}
+		local inserted, before = {}, current -- the place (1-based) of the entry the next item goes behind
 		for _, item in ipairs(kept) do
-			if insert(item, current + #inserted) then
+			local at = item.id and index_of(playlist(), item.id)
+			if at or insert(item, before) then
+				before = at or before + 1
 				inserted[#inserted + 1] = item
 			end
 		end

@@ -1595,7 +1595,7 @@ function Invoke-StaticCheck {
             $name, $detail = $line.Substring(5) -split ' :: ', 2
             Test-Check $t $name $line.StartsWith('PASS') "$detail"
         }
-        Test-Check $t 'gh-standins.ps1 ran all of its 7 cases' ($cases.Count -eq 7) ($out -join ' | ')
+        Test-Check $t 'gh-standins.ps1 ran all of its 8 cases' ($cases.Count -eq 8) ($out -join ' | ')
     }
     else { Add-Result $t 'the workflow scripts against a stand-in for gh' 'SKIP' "no Git for Windows' bash" }
     # shader-cache: a warm-up that ran out of time is tried again, not recorded as failed
@@ -2379,14 +2379,14 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
     # faststream-hls.lua: masters ffmpeg cannot open as a whole. One variant's only segment is missing
     # (gone.m3u8 names a file that is not there), which fails the whole open, and mpv's playlist parser
     # then reads the master as a list of files; disguised.txt is the good master without an HLS name,
-    # which ffmpeg refuses before it reads it.
+    # which ffmpeg refuses before it reads it. There is no absent.m3u8: that variant ends in an error.
     foreach ($gone in @('gone', 'gone2')) {
         [IO.File]::WriteAllText((Join-Path $variants "$gone.m3u8"), ("#EXTM3U`n#EXT-X-VERSION:3`n#EXT-X-TARGETDURATION:20`n" +
                 "#EXT-X-MEDIA-SEQUENCE:0`n#EXT-X-PLAYLIST-TYPE:VOD`n#EXTINF:20.0,`n$gone.ts`n#EXT-X-ENDLIST`n"))
     }
-    $inf = @{ v360 = 'BANDWIDTH=900000,RESOLUTION=640x360'; v180 = 'BANDWIDTH=300000,RESOLUTION=320x180'; gone = 'BANDWIDTH=100000,RESOLUTION=160x90'; gone2 = 'BANDWIDTH=90000,RESOLUTION=160x90' }
+    $inf = @{ v360 = 'BANDWIDTH=900000,RESOLUTION=640x360'; v180 = 'BANDWIDTH=300000,RESOLUTION=320x180'; gone = 'BANDWIDTH=100000,RESOLUTION=160x90'; gone2 = 'BANDWIDTH=90000,RESOLUTION=160x90'; absent = 'BANDWIDTH=80000,RESOLUTION=160x90' }
     foreach ($broken in @(@{ Name = 'broken-last.m3u8'; Lines = 'v360', 'v180', 'gone' }, @{ Name = 'broken-first.m3u8'; Lines = 'gone', 'v360', 'v180' },
-            @{ Name = 'broken-all.m3u8'; Lines = 'gone', 'gone2' }, @{ Name = 'disguised.txt'; Lines = 'v360', 'v180' })) {
+            @{ Name = 'broken-all.m3u8'; Lines = 'gone', 'gone2' }, @{ Name = 'broken-most.m3u8'; Lines = 'absent', 'gone', 'v360' }, @{ Name = 'disguised.txt'; Lines = 'v360', 'v180' })) {
         $text = "#EXTM3U`n"
         foreach ($line in $broken.Lines) { $text += "#EXT-X-STREAM-INF:$($inf[$line])`n$line.m3u8`n" }
         [IO.File]::WriteAllText((Join-Path $variants $broken.Name), $text)
@@ -2457,7 +2457,8 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
             @('faststream-mpv-hls-p-tst104', 'https://cdn.test/pl/12?token=k#fs-content=anime'),
             @('faststream-mpv-hls-p-tst105', 'https://cdn.test/pl/13?token=k#fs-private=1'),
             @('faststream-mpv-hls-p-tst107', 'https://cdn.test/pl/15?token=k#fs-private=1'),
-            @('faststream-mpv-hls-p-tst108', 'https://cdn.test/pl/16?token=k#fs-private=1'))) {
+            @('faststream-mpv-hls-p-tst108', 'https://cdn.test/pl/16?token=k#fs-private=1'),
+            @('faststream-mpv-hls-p-tst109', 'https://cdn.test/pl/17?token=k#fs-private=1'))) {
         $dir = Join-Path $privateFiles $p[0]
         $null = New-Item -ItemType Directory -Force $dir
         [IO.File]::WriteAllText((Join-Path $dir '0.m3u8'), $privateMedia)
@@ -2468,7 +2469,7 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
     $null = New-Item -ItemType Directory -Force $dir
     [IO.File]::WriteAllText((Join-Path $dir 'target.txt'), 'https://cdn.test/pl/14?token=k#fs-private=1')
     foreach ($name in 'faststream-mpv-subs-p-tst201', 'faststream-mpv-subs-p-tst202', 'faststream-mpv-subs-tst203', 'faststream-mpv-subs-p-tst205', 'faststream-mpv-subs-p-tst206',
-        'faststream-mpv-subs-p-tst207', 'faststream-mpv-subs-p-tst208') {
+        'faststream-mpv-subs-p-tst207', 'faststream-mpv-subs-p-tst208', 'faststream-mpv-subs-p-tst209') {
         $dir = Join-Path $privateFiles $name
         $null = New-Item -ItemType Directory -Force $dir
         [IO.File]::WriteAllText((Join-Path $dir '1 English.srt'), "1`n00:00:00,000 --> 00:10:00,000`nprivate words`n")
