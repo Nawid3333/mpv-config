@@ -2376,6 +2376,21 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
     [IO.File]::WriteAllText((Join-Path $variants 'master.m3u8'), ("#EXTM3U`n" +
             "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360`nv360.m3u8`n" +
             "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180`nv180.m3u8`n"))
+    # faststream-hls.lua: masters ffmpeg cannot open as a whole. One variant's only segment is missing
+    # (gone.m3u8 names a file that is not there), which fails the whole open, and mpv's playlist parser
+    # then reads the master as a list of files; disguised.txt is the good master without an HLS name,
+    # which ffmpeg refuses before it reads it.
+    foreach ($gone in @('gone', 'gone2')) {
+        [IO.File]::WriteAllText((Join-Path $variants "$gone.m3u8"), ("#EXTM3U`n#EXT-X-VERSION:3`n#EXT-X-TARGETDURATION:20`n" +
+                "#EXT-X-MEDIA-SEQUENCE:0`n#EXT-X-PLAYLIST-TYPE:VOD`n#EXTINF:20.0,`n$gone.ts`n#EXT-X-ENDLIST`n"))
+    }
+    $inf = @{ v360 = 'BANDWIDTH=900000,RESOLUTION=640x360'; v180 = 'BANDWIDTH=300000,RESOLUTION=320x180'; gone = 'BANDWIDTH=100000,RESOLUTION=160x90'; gone2 = 'BANDWIDTH=90000,RESOLUTION=160x90' }
+    foreach ($broken in @(@{ Name = 'broken-last.m3u8'; Lines = 'v360', 'v180', 'gone' }, @{ Name = 'broken-first.m3u8'; Lines = 'gone', 'v360', 'v180' },
+            @{ Name = 'broken-all.m3u8'; Lines = 'gone', 'gone2' }, @{ Name = 'disguised.txt'; Lines = 'v360', 'v180' })) {
+        $text = "#EXTM3U`n"
+        foreach ($line in $broken.Lines) { $text += "#EXT-X-STREAM-INF:$($inf[$line])`n$line.m3u8`n" }
+        [IO.File]::WriteAllText((Join-Path $variants $broken.Name), $text)
+    }
     $edl = "# mpv EDL v0`n"
     foreach ($v in @(@{ Id = 0; Title = '134 - 640x360 (360p60)'; File = 'v360.mkv' }, @{ Id = 1; Title = '160 - 320x180 (180p)'; File = 'v180.mkv' })) {
         $edl += "!new_stream`n!no_clip`n!track_meta,title=%$($v.Title.Length)%$($v.Title),program_id=$($v.Id)`n$($v.File)`n"
@@ -2887,6 +2902,12 @@ $HeadlessTests = @(
             @{ Script = 'headless/test-faststream-quality.lua'; File = 'plain/clip.mkv'; Phase = 'variants' }
             # uosc started late: no scripts but the quality button's, uosc loaded after 2 s
             @{ Script = 'headless/test-faststream-quality.lua'; File = 'plain/clip.mkv'; Phase = 'late-uosc'; Args = @('--load-scripts=no', '--script=~~/Scripts/faststream-quality.lua', '--script-opts-append=faststream_quality-test_local=yes') })
+    }
+    # test_local: its streams are local files under made-up names with the tags, which only the tests take
+    @{ Name = 'faststream-hls'; Phases = @(
+            @{ Script = 'headless/test-faststream-hls.lua'; File = 'plain/clip.mkv'; Args = @('--script-opts-append=faststream_hls-test_local=yes') }
+            # mpv's own behaviour, which the script undoes: test_local off, so the stream is none of FastStream's to it
+            @{ Script = 'headless/test-faststream-hls.lua'; File = 'plain/clip.mkv'; Phase = 'without'; Args = @('--script-opts-append=faststream_hls-test_local=no') })
     }
     @{ Name = 'music-info'; Phases = @(@{ Script = 'headless/test-music-info.lua'; File = 'music-tagged/Nova Lane - Paper Lanterns.mp3' }) }
     @{ Name = 'keys'; Phases = @(@{ Script = 'headless/test-keys.lua'; File = 'long/long.mkv' }) }

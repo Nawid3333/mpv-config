@@ -33,7 +33,6 @@ local MAX_COUNTDOWN = 60
 ---@field detail string
 ---@field kind string 'stream' or 'file'
 ---@field added number|nil mp.get_time() when it came
----@field failed boolean|nil it could not be put back after a replace
 
 ---@type QueueItem[]
 local items = {} -- in their order, which is also their order in the playlist (pin)
@@ -228,12 +227,39 @@ end
 ---@param index integer
 ---@return boolean
 local function insert(item, index)
-	local ok = loadfile(item, 'insert-at', index)
-	if ok == nil then
-		return false
-	end
-	item.id = mp.get_property_number('playlist/' .. index .. '/id')
+	local loaded = loadfile(item, 'insert-at', index)
+	-- the id mpv gave it, not the one at that place now: another script may have changed the playlist since
+	item.id = type(loaded) == 'table' and tonumber(loaded.playlist_entry_id) or nil
 	return item.id ~= nil
+end
+
+--- Puts every item back behind the entry that plays, after a replace. Another replace can come while it does
+--- (faststream-hls.lua puts a stream back within milliseconds): what went in by then is gone too, and goes in again.
+---@param list QueueItem[]
+---@return QueueItem[] the items that are in the playlist now
+local function insert_all(list)
+	local kept = list
+	for _ = 1, 5 do
+		local _, current = playlist()
+		if not current then
+			return kept -- between two files: the next look at the playlist goes on
+		end
+		local inserted = {}
+		for _, item in ipairs(kept) do
+			if insert(item, current + #inserted) then
+				inserted[#inserted + 1] = item
+			end
+		end
+		kept = inserted
+		local now, there = playlist(), true
+		for _, item in ipairs(kept) do
+			there = there and index_of(now, item.id) ~= nil
+		end
+		if there then
+			return kept
+		end
+	end
+	return kept
 end
 
 local cancel_countdown, follow_end -- (below)
@@ -258,7 +284,7 @@ local function sync()
 	local current_id = current and list[current].id or nil
 	local missing = 0
 	for _, item in ipairs(items) do
-		if item.id and not ids[item.id] then
+		if not (item.id and ids[item.id]) then
 			missing = missing + 1
 		end
 	end
@@ -282,22 +308,16 @@ local function sync()
 	local changed = #kept ~= #items
 	items = kept
 	if replaced and current then
-		for k, item in ipairs(items) do
-			if not insert(item, current + k - 1) then
-				item.failed = true
-			end
-		end
-		local alive = {}
-		for _, item in ipairs(items) do
-			if not item.failed then
-				alive[#alive + 1] = item
-			end
-		end
-		items = alive
+		items = insert_all(items)
 		list, current = playlist()
 		ids = {}
 		for _, entry in ipairs(list) do
 			ids[entry.id] = true
+		end
+		if #items > 0 and not ids[items[1].id] then
+			-- replaced once more: what played last stays as it was, so that the next look sees that too
+			publish()
+			return
 		end
 		changed = true
 	end

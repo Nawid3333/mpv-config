@@ -80,6 +80,25 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   feature update, a new screen or GPU, a change to the shaders, chains or renderer/hwdec
   options, and otherwise once a year.
 
+## 2026-12-24: a stream read as a playlist (issue #87)
+
+- The report: in long series sessions autoplay sometimes stops, and now and then three stream
+  entries show instead of the Quality menu. The second half is reproduced: one variant of an HLS
+  master whose first segment does not load makes ffmpeg fail the whole open, and mpv's playlist
+  parser then lists the master's variants as entries (three for a master with three).
+  A missing or invalid variant playlist does not do it. The first half follows from it by the code: the
+  variants' addresses are not the one FastStream sent, and its autoplay only counts an end of that one.
+- Not established: that this is what happened in his sessions (no log of mpv's from them), and why a
+  segment would fail at a hand-off. The helper's log fits: seven times in three evenings an
+  autoplay hand-off was followed within 35 s by a closed mpv and the same kind of stream sent anew.
+- faststream-hls.lua puts the stream back (doc/scripts.md). Checked over a local HTTP server too: a
+  variant's segment answering 404 (the first variant plays, under the address sent), a master
+  without an HLS name (opens whole, both qualities), a healthy one (untouched), one with nothing
+  that loads (the banner). mpv's own playlist was up for about 10 ms each time.
+- The first version took mpv's entries out by their place in the playlist. CI showed the race with
+  the queue, which puts its items back at the same moment: the queued file was taken out instead
+  (2 of 12 rounds here). Now one `loadfile replace` does it all.
+
 ## 2026-12-24: a review of the whole repository
 
 - 17 findings by reading and the six leads of TODO.md; each fix below had its test red first,
