@@ -178,6 +178,34 @@ local function variants()
 	seek_during_restart_stays('HLS', 1)
 	switch_keeps_position('HLS, back to 180p', 2, 180)
 
+	-- the upscaler goes by the picture's size: a switch inside the stream (no file-loaded) picks its chain again
+	local function chain()
+		return table.concat(mp.get_property_native('glsl-shaders') or {}, ' ')
+	end
+	local function applied()
+		return mp.get_property_number('user-data/gpu-toggles/applied')
+	end
+	mp.commandv('script-message-to', 'gpu_toggles', 'set-screen', '640x360')
+	mp.commandv('script-message-to', 'gpu_toggles', 'set-upscale', '3')
+	H.expect('180p on a 360-line screen (2x): the Movie chain is FSRCNNX', function()
+		return chain():find('FSRCNNX', 1, true) ~= nil
+	end, true, nil, 3)
+	local actions = applied()
+	activate(row_value(1))
+	H.expect('switched to 360p (1x): FSRCNNX goes', function()
+		return mp.get_property_number('video-params/h') == 360 and chain():find('FSRCNNX', 1, true) == nil
+	end, true, nil, 8)
+	H.expect('... the way back is over', function()
+		return mp.get_property_native('user-data/faststream-quality/returning')
+	end, false, nil, 5)
+	activate(row_value(2))
+	H.expect('switched back to 180p: FSRCNNX is back', function()
+		return mp.get_property_number('video-params/h') == 180 and chain():find('FSRCNNX', 1, true) ~= nil
+	end, true, nil, 8)
+	H.eq('... none of it counted as an action (the shader warm-up waits on that count)', applied(), actions)
+	mp.commandv('script-message-to', 'gpu_toggles', 'set-upscale', '1')
+	mp.commandv('script-message-to', 'gpu_toggles', 'set-screen', 'auto')
+
 	-- the switch was the one file's: the next starts at its own default edition (the first),
 	-- not at the index picked here
 	H.check('the EDL loads', H.load(H.media_path('variants/two.edl')))

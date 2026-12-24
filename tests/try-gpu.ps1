@@ -174,7 +174,8 @@ try {
 catch {
     $passed = $false
     $result = "did not run: $($_.Exception.Message)"
-    $failedLines = @()
+    # a device lost in the warm-up is a result, and the one that must be on the pull request
+    $failedLines = if ($lost) { @("FAIL  $lost") } else { @() }
     $where = 'this PC'
 }
 finally {

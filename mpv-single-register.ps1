@@ -60,6 +60,15 @@ function Get-MpvCommand {
 }
 
 $changed = 0
+$already = 0
+# What this script wrote before, as Windows reads it now: those no longer name mpv.exe, so Get-MpvCommand skips them.
+foreach ($key in @(Get-ChildItem -LiteralPath $ClassesRoot -ErrorAction SilentlyContinue | Where-Object PSChildName -Match '^(io\.mpv\.|mpv\.File$)') +
+    @(Get-Item -LiteralPath "$ClassesRoot\Applications\mpv.exe" -ErrorAction SilentlyContinue)) {
+    foreach ($verb in 'open', 'play') {
+        $command = Get-Item -LiteralPath "$($key.PSPath)\shell\$verb\command" -ErrorAction SilentlyContinue
+        if ($command -and "$($command.GetValue(''))" -eq $launcherCommand) { $already++ }
+    }
+}
 foreach ($entry in @(Get-MpvCommand)) {
     $userKey = "$ClassesRoot\$($entry.Name)\shell\$($entry.Verb)\command"
     $own = Get-Item -LiteralPath $userKey -ErrorAction SilentlyContinue
@@ -110,6 +119,9 @@ Add-Type -Namespace MpvSingle -Name Shell -MemberDefinition '[DllImport("shell32
 if (-not $Quiet) {
     if ($changed) {
         Write-Host "mpv's file types ($changed commands) now open in the mpv window already open."
+    }
+    elseif ($already) {
+        Write-Host "mpv's file types ($already commands) open in the mpv window already open: nothing to change."
     }
     else {
         Write-Host "mpv's own file types are not registered here (mpv-register.bat or installer\mpv-install.bat does that)."

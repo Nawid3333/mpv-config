@@ -83,6 +83,36 @@ local function write_lines(path, lines)
 	return true
 end
 
+--- Makes the lock, or says that another player just did ('x': the C library makes the file or fails, in one step).
+---@return boolean
+local function take_lock()
+	if not lock_is_fresh() then
+		os.remove(lock_file) -- an old one, of a warm-up that never came to its end
+	end
+	local f = io.open(lock_file, 'wx')
+	if f then
+		f:write(tostring(mp.get_property('pid')), '\n')
+		f:close()
+		return true
+	end
+	if utils.file_info(lock_file) then
+		return false
+	end
+	write_lines(lock_file, { tostring(mp.get_property('pid')) }) -- a folder that takes no lock file never stopped it
+	return true
+end
+
+-- The screen decides which chain branches the clips reach; known only once the window is up,
+-- so compared at the first playback start. A stamp without a screen never differs.
+local function screen_changed()
+	local stamp = fingerprint.read(fingerprint.STAMP)
+	local w, h = mp.get_property_number('display-width'), mp.get_property_number('display-height')
+	if not (stamp and stamp.display and w and h and w > 0 and h > 0) then
+		return false
+	end
+	return stamp.display ~= string.format('%dx%d', w, h)
+end
+
 -- mpv's own compiled shaders and pipelines: one shader_<16 hex> file each.
 local function list_objects()
 	local set = {}
@@ -132,7 +162,8 @@ local function cleanup()
 	os.remove(args_file)
 end
 
--- warmup.lua's failure exits (setup, timeout, stamp); its 6 (steps never drawn) is the moment's: retried.
+-- warmup.lua's failure exits (setup, a check's timeout, stamp). Its 5 (out of time) and 6 (steps never drawn) are the
+-- moment's: retried, as what is compiled by then stays in the cache.
 local WARMUP_FAILURES = { [2] = true, [3] = true, [4] = true }
 
 local function finished(res)
@@ -201,12 +232,25 @@ local function start_warmup()
 	if lock_is_fresh() then
 		return publish('busy') -- another player is warming it right now
 	end
+	-- The check was made before the wait for the video: another player may have warmed it meanwhile.
+	if info.reasons == 'display' then
+		if not screen_changed() then
+			return publish('fresh')
+		end
+	elseif info.reasons ~= 'manual' then
+		local _, mode = fingerprint.compare(fingerprint.read(fingerprint.STAMP), fp, fingerprint.count_cache_files())
+		if not mode then
+			return publish('fresh')
+		end
+	end
+	ensure_cache_dir()
+	if not take_lock() then
+		return publish('busy') -- two started together: the other one was first
+	end
 	publish('warming')
 	started_at = mp.get_time()
 	-- This warm-up's own: an earlier one's timeout must not count for it.
 	stop_reason = nil
-	ensure_cache_dir()
-	write_lines(lock_file, { tostring(mp.get_property('pid')) })
 	os.remove(progress_file)
 
 	local cfg = mp.command_native({ 'expand-path', '~~/' })
@@ -298,16 +342,6 @@ local function when_idle()
 			start_warmup()
 		end
 	end)
-end
--- The screen decides which chain branches the clips reach; known only once the window is up,
--- so compared at the first playback start. A stamp without a screen never differs.
-local function screen_changed()
-	local stamp = fingerprint.read(fingerprint.STAMP)
-	local w, h = mp.get_property_number('display-width'), mp.get_property_number('display-height')
-	if not (stamp and stamp.display and w and h and w > 0 and h > 0) then
-		return false
-	end
-	return stamp.display ~= string.format('%dx%d', w, h)
 end
 
 local function check_screen()

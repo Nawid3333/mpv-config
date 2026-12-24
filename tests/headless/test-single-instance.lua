@@ -198,8 +198,17 @@ H.run(function()
 	H.expect(
 		'the whole burst goes to the new window, a file that came after the click too',
 		spawned,
-		LAUNCHER .. ' --new-window -- ' .. new .. ' ' .. before .. ' ' .. after
+		LAUNCHER .. ' --new-window -- ' .. new .. ' ' .. before .. ' ' .. after,
+		nil,
+		3
 	)
+	H.expect('the launcher that is not there: a banner says the window did not open', function()
+		for _, c in ipairs((mp.get_property_native('user-data/notify') or {}).cards or {}) do
+			if c.id == 'single-instance-failed' then
+				return c.title
+			end
+		end
+	end, 'The new window did not open')
 	H.eq('... none of it to the playlist here', playlist(), list)
 	plays_on('... and the old file plays on here', clip)
 

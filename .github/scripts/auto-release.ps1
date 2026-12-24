@@ -87,7 +87,8 @@ $header = "The config as of $short, tested by CI, with mpv build $build (mpv-bui
 "A new PC: README.md, ""Install""; an installed copy updates with updater.bat."
 $previous = if (Test-Gh @('api', "repos/$Repo/releases/latest")) { Invoke-Gh @('api', "repos/$Repo/releases/latest", '--jq', '.tag_name') }
 
-if (-not $tag.Count) {
+$ownTag = $tag.Count -gt 0
+if (-not $ownTag) {
     $day = (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd', [Globalization.CultureInfo]::InvariantCulture)
     $count = 1 + (@($tags | Where-Object Name -Like "v$day.*" | ForEach-Object { [int]$_.Name.Split('.')[3] }) + 0 | Measure-Object -Maximum).Maximum
     $tag = @("v$day.$count")
@@ -103,8 +104,9 @@ if ($DryRun) {
 }
 
 # The tag first, through the API: a name another run took meanwhile is refused, and the next
-# count of the day is tried.
-if (-not (Test-Gh @('api', "repos/$Repo/git/ref/tags/$tag"))) {
+# count of the day is tried. Only a tag found on this very commit above is made already: one that
+# exists by now without that is another run's, on another commit.
+if (-not $ownTag) {
     for ($try = 1; ; $try++) {
         if (Test-Gh @('api', "repos/$Repo/git/refs", '-f', "ref=refs/tags/$tag", '-f', "sha=$Sha")) { break }
         if ($try -ge 5 -or -not (Test-Gh @('api', "repos/$Repo/git/ref/tags/$tag"))) { throw "Could not create the tag $tag" }

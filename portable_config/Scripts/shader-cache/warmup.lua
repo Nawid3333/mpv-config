@@ -628,5 +628,5 @@ mp.add_timeout(240, function()
 		out(string.format('RESULT FAIL warm-up :: %d steps were never drawn - no stamp written', slow_steps))
 		return quit(6)
 	end
-	quit(3)
+	quit(o.check and 3 or 5)
 end)

@@ -9,6 +9,9 @@
 local H = dofile(debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$') .. 'lib/harness.lua')
 local utils = require('mp.utils')
 
+local FORGED = 'fs-page/ep1#xfs-page=https%3A%2F%2Fevil.example%2F&fs-content=anime'
+	.. '&fs-page=https%3A%2F%2Fsite.example%2Fwatch%3Fep%3D1%26lang%3Den.mkv'
+
 local function menu_type()
 	return mp.get_property_native('user-data/uosc/menu/type')
 end
@@ -291,6 +294,21 @@ H.run(function()
 		return ((p or ''):gsub('\\', '/'))
 	end
 	H.eq('... and is the same stream, FastStream tags included', slashes(mp.get_property('path')), slashes(fs_clip))
+
+	-- the menu stays open over a file change (uosc keeps a callback menu): its links are then the new file's
+	H.check('a file with a site page loads', H.load(H.media_path(FORGED)))
+	mp.commandv('script-message-to', 'source_info', 'open-menu')
+	H.expect('the menu is open on it', menu_type, 'source-menu', nil, 3)
+	H.expect('... with its site page', function()
+		return (mp.get_property_native('user-data/source-info/links') or {}).page
+	end, 'https://site.example/watch?ep=1&lang=en.mkv', nil, 3)
+	H.check('the next file loads under the open menu', H.load(H.media_path('plain/clip.mkv')))
+	H.expect("... whose links are not the last file's any more", function()
+		return (mp.get_property_native('user-data/source-info/links') or {}).page
+	end, nil, nil, 3)
+	if menu_type() then
+		close_menu()
+	end
 
 	-- A FastStream stream that does not open (a refused link; port 9 refuses at once)
 	-- says so in a banner, instead of an empty window.

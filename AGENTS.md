@@ -103,7 +103,7 @@ mpv when it is older than FastStream's release (on its own Node.js; never a down
 `.github/workflows/mpv-auto-update.yml` offers each new build that passes the suite
 as ONE rolling pull request (`mpv-update`); CI has no GPU, so the owner merges it.
 Closed unmerged, that build is never offered again (the closed pull request is the
-record), only a newer one; `mpv-update-closed.yml` deletes its branch, as a merge does.
+record), only a newer one; `mpv-update-closed.yml` deletes its branch, as a merge does (the two rolling ones of upstream-watch.yml too).
 FastStream's CI follows main's pin (its `mpv-updates.yml` reads `tag`, `asset` and `sha256`
 here): keep those fields. Issues come only for what needs the owner (a suite failure, a
 workflow's own failure), never for a build that is just not offered.
@@ -367,5 +367,5 @@ runs both on every push and pull request (lls pinned with its SHA-256 in lint-lu
 
 ## Open items
 
-`TODO.md`: leads from the review of 2026-11-26, not reproduced yet. A new open item or hand
+`TODO.md`: leads not reproduced yet, and looks by hand. A new open item or hand
 test goes there; finished work goes to doc/history.

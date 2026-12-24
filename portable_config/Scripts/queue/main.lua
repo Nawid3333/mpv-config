@@ -50,7 +50,14 @@ local upcoming -- (below)
 local function publish()
 	local list = {}
 	for i, item in ipairs(items) do
-		list[i] = { id = item.id, title = item.title, detail = item.detail, kind = item.kind }
+		list[i] = {
+			id = item.id,
+			title = item.title,
+			detail = item.detail,
+			kind = item.kind,
+			-- its subtitle files: a private window's go with it when it leaves unplayed (faststream-private.lua)
+			sub_files = item.options and item.options['sub-files'] or nil,
+		}
 	end
 	local up = upcoming()
 	shown_next = up and { id = up.id, path = up.path } or nil
@@ -330,6 +337,10 @@ local function add(item)
 		-- nothing loaded: it simply plays
 		loadfile(item, 'replace')
 		return true
+	end
+	if not current and mp.get_property_native('idle-active') then
+		-- idle with entries that did not open: nothing plays that it could wait behind
+		return loadfile(item, 'append-play') ~= nil
 	end
 	item.added = mp.get_time()
 	if not insert(item, index) then

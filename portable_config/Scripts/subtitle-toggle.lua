@@ -43,6 +43,21 @@ local function find_subtitle_file()
 		return nil
 	end
 
+	-- The video's name inside a subtitle's, whole: "Episode 1" is not in "Episode 12", nor "Film" in "Film2".
+	local function holds_name(name)
+		local from, to = name:find(base_lower, 1, true)
+		while from do
+			local before, after = name:sub(from - 1, from - 1), name:sub(to + 1, to + 1)
+			local starts_earlier = before:find('%w') and base_lower:find('^%w')
+			local goes_on = after:find('%w') and base_lower:find('%w$')
+			if not starts_earlier and not goes_on then
+				return true
+			end
+			from, to = name:find(base_lower, from + 1, true)
+		end
+		return false
+	end
+
 	-- an exact <videoname>.<ext> match first, then fuzzy; the first found wins
 	-- join_path: for a bare file name split_path gives the dir "." with no separator.
 	local exact, fuzzy
@@ -52,7 +67,7 @@ local function find_subtitle_file()
 			local name_lower = name:lower()
 			if name_lower == base_lower and not exact then
 				exact = utils.join_path(dir, entry)
-			elseif name_lower:find(base_lower, 1, true) and not fuzzy then
+			elseif not fuzzy and holds_name(name_lower) then
 				fuzzy = utils.join_path(dir, entry)
 			end
 		end

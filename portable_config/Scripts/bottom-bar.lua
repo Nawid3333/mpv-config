@@ -58,6 +58,9 @@ local function adopt_user_pos()
 	end
 	if written_pos == nil then
 		user_pos = current
+	elseif current == 100 and written_pos ~= 100 then
+		-- Position > Reset (input.conf) sets 100 outright: no step from the lifted value
+		user_pos, written_pos = 100, 100
 	elseif math.abs(current - written_pos) > 0.001 then
 		-- a step made while lifted is a step from the user's own position: the step
 		-- from what was written (set_pos clamps, so the lift is not always the difference)

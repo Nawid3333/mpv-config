@@ -79,3 +79,26 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   status. When to run the tier is in AGENTS.md's Testing: after a GPU driver or Windows
   feature update, a new screen or GPU, a change to the shaders, chains or renderer/hwdec
   options, and otherwise once a year.
+
+## 2026-12-24: a review of the whole repository
+
+- 17 findings by reading and the six leads of TODO.md; each fix below had its test red first,
+  except where it says so.
+- Player: a quality switched inside a stream picks the upscale chain again (it kept the old
+  size's until the next file); the Up next list closes after a press let go outside it (it
+  stayed open and held uosc's bar up); something queued on an mpv idle with a file that did not
+  open plays; a private stream's subtitle files go when it leaves the queue unplayed; c does not
+  take "Episode 12"'s subtitles for "Episode 1"; Position > Reset is 100 while the sync panel
+  lifts the subtitles; the open Source menu follows a file change; the Source button reaches a
+  uosc that starts late; "Play in a new window" says when the launcher is not there.
+- Sync panel: an audio read that broke off part-way is read again at the next opening, one that
+  never ends is stopped after 120 s, a failed part of 5.1 sound no longer turns the centre
+  channel off once it was read, and the analyser gets the stream's demuxer options.
+- Shader warm-up: the stamp is read again right before it starts and the lock is made in one
+  step (two windows started together ran two); out of time (240 s) counts as interrupted, tried
+  again up to three times. The lock and the time limit have no test of their own at run time.
+- Workflows and tests: auto-release.ps1 took a tag another run had made for its own;
+  upstream-watch.ps1 goes by the closed pull request, not by a branch left behind; both git
+  hooks see a private word with an umlaut in a file name; a change of THIRD-PARTY-NOTICES.md runs
+  the suite; the static guards read every own Lua file, folders too. try-gpu.ps1 records a device
+  lost in the warm-up and gpu-warm-cache fails without a result: both by reading, not run.
