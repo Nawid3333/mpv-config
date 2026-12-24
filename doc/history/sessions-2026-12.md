@@ -95,3 +95,6 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   variant's segment answering 404 (the first variant plays, under the address sent), a master
   without an HLS name (opens whole, both qualities), a healthy one (untouched), one with nothing
   that loads (the banner). mpv's own playlist was up for about 10 ms each time.
+- The first version took mpv's entries out by their place in the playlist. CI showed the race with
+  the queue, which puts its items back at the same moment: the queued file was taken out instead
+  (2 of 12 rounds here). Now one `loadfile replace` does it all.

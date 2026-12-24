@@ -98,32 +98,40 @@ local function options_sent()
 	return file_options
 end
 
---- The entries mpv put in the place of the one that ended, as they are in the playlist now.
----@param event table the end-file event
----@return {ids: table<integer, boolean>, names: string[], index: integer|nil, current: boolean}
-local function inserted_entries(event)
-	local from, count = event.playlist_insert_id, event.playlist_insert_num_entries or 0
-	local found = { ids = {}, names = {}, index = nil, current = false }
-	if not from then
-		return found
-	end
+--- The entries of these ids, as they are in the playlist now.
+---@param ids table<integer, boolean>
+---@return {names: string[], index: integer|nil, current: boolean, others: integer[]}
+local function find_entries(ids)
+	local found = { names = {}, index = nil, current = false, others = {} }
 	local entries = {}
 	for i, entry in ipairs(mp.get_property_native('playlist') or {}) do
-		if entry.id >= from and entry.id < from + count then
-			found.ids[entry.id] = true
+		if ids[entry.id] then
 			found.index = found.index or (i - 1)
 			found.current = found.current or entry.current == true or entry.playing == true
 			entries[#entries + 1] = entry
+		else
+			found.others[#found.others + 1] = entry.id
 		end
 	end
-	-- in the order the playlist named them (queue/main.lua may have moved entries meanwhile)
-	table.sort(entries, function(a, b)
-		return a.id < b.id
+	-- in the order the playlist named them
+	table.sort(entries, function(x, y)
+		return x.id < y.id
 	end)
 	for i, entry in ipairs(entries) do
 		found.names[i] = entry.filename
 	end
 	return found
+end
+
+--- The entries mpv put in the place of the one that ended.
+---@param event table the end-file event
+---@return table<integer, boolean>
+local function inserted_ids(event)
+	local ids = {}
+	for i = 0, (event.playlist_insert_num_entries or 0) - 1 do
+		ids[event.playlist_insert_id + i] = true
+	end
+	return ids
 end
 
 --- A master's variants among what mpv listed: every line a playlist of its own. Anything else (a media playlist's
@@ -142,75 +150,158 @@ local function variants(names)
 	return names
 end
 
----@param ids table<integer, boolean>
-local function remove(ids)
-	local list = mp.get_property_native('playlist') or {}
-	for i = #list, 1, -1 do
-		if ids[list[i].id] then
-			mp.commandv('playlist-remove', tostring(i - 1))
+-- What is being put back: {stream, ids (mpv's entries), hooks (their loads, held back), timer, tries_left}
+local pending = nil
+
+--- Whether the playlist holds still: queue/main.lua, a script of its own, puts its items back behind whatever took the
+--- place of what played. While it does, a place in the playlist read here is not the place a command here would hit.
+---@param others integer[] the entries that are not mpv's variants
+---@return boolean settled
+---@return boolean only_queue nothing but the queue's items beside them
+local function queue_settled(others)
+	local queue = mp.get_property_native('user-data/queue') or {}
+	local queued, count = {}, 0
+	for _, item in ipairs(queue.items or {}) do
+		count = count + 1
+		if item.id then
+			queued[item.id] = true
 		end
 	end
+	local seen = 0
+	for _, id in ipairs(others) do
+		if queued[id] then
+			seen = seen + 1
+		end
+	end
+	return seen == count, seen == #others
 end
 
---- Takes mpv's entries out again and puts the stream in their place, to open what is next in its turn; with nothing
---- left to try the stream has failed, as one that could not be opened (source-info.lua's banner).
 ---@param stream HlsStream
----@param inserted table inserted_entries()
-local function put_back(stream, inserted)
-	taken_back = taken_back + 1
-	if inserted.index == nil then
-		return -- gone already: another file was loaded meanwhile
-	end
-	if not stream.tries[stream.at] then
-		remove(inserted.ids)
-		msg.warn('the stream did not open, as a whole or by any of its variants')
-		publish(stream, 'failed')
-		mp.commandv(
-			'script-message-to',
-			'notify',
-			'show',
-			'stream-error',
-			'The stream could not be opened',
-			'Reload the page in the browser and send it again',
-			'10'
-		)
-		return
-	end
+---@param flags string
+---@param index integer|nil
+---@return integer|nil id the new entry's
+local function load_stream(stream, flags, index)
 	-- named arguments: loadfile's options come after its index (mpv 0.38+); an empty table would be read as an array
-	local command = { name = 'loadfile', url = stream.path, flags = 'insert-at', index = inserted.index }
+	local command = { name = 'loadfile', url = stream.path, flags = flags, index = index }
 	if next(stream.options) ~= nil then
 		command.options = stream.options
 	end
 	local loaded = mp.command_native(command)
-	local id = type(loaded) == 'table' and tonumber(loaded.playlist_entry_id)
-		or (loaded ~= nil and mp.get_property_number('playlist/' .. inserted.index .. '/id'))
-	if not id or inserted.ids[id] then
+	return type(loaded) == 'table' and tonumber(loaded.playlist_entry_id) or nil
+end
+
+--- Beside other entries (a stream queued into a folder's files): one after the other, each place read again.
+---@param ids table<integer, boolean>
+local function remove(ids)
+	while true do
+		local found = find_entries(ids)
+		if not found.index or not mp.commandv('playlist-remove', tostring(found.index)) then
+			return
+		end
+	end
+end
+
+--- Lets the loads held back go on: into nothing, once their entries are replaced.
+---@param job table
+local function release(job)
+	pending = nil
+	if job.timer then
+		job.timer:kill()
+	end
+	for _, hook in ipairs(job.hooks) do
+		hook:cont()
+	end
+end
+
+---@param stream HlsStream
+local function announce_failure(stream)
+	msg.warn('the stream did not open, as a whole or by any of its variants')
+	publish(stream, 'failed')
+	mp.commandv(
+		'script-message-to',
+		'notify',
+		'show',
+		'stream-error',
+		'The stream could not be opened',
+		'Reload the page in the browser and send it again',
+		'10'
+	)
+end
+
+--- Puts the stream in the place of mpv's entries, to open what is next in its turn; with nothing left to try it has
+--- failed, as one that could not be opened (source-info.lua's banner).
+local function put_back()
+	local job = pending
+	if not job then
+		return
+	end
+	local found = find_entries(job.ids)
+	local settled, only_queue = queue_settled(found.others)
+	job.tries_left = job.tries_left - 1
+	if found.index and not settled and job.tries_left > 0 then
+		return -- looked at again in a moment
+	end
+	local stream = job.stream
+	if not found.index then
+		release(job) -- gone already: another file was loaded meanwhile
+		return
+	end
+	if not stream.tries[stream.at] then
+		remove(job.ids)
+		release(job)
+		announce_failure(stream)
+		return
+	end
+	local id
+	if found.current and only_queue then
+		-- One command for all of it, so no other script's can come in between; the queue puts its items back behind
+		-- the stream, as after any replace.
+		id = load_stream(stream, 'replace')
+	else
+		id = load_stream(stream, 'insert-at', found.index)
+	end
+	if not id then
 		-- checklist 3: a refused loadfile only says so here. mpv's entries stay: they at least play
 		msg.warn('could not put the stream back into the playlist')
+		release(job)
 		return
 	end
 	mended[id] = stream
 	publish(stream, 'opening')
-	if inserted.current then
-		local index = nil
-		for i, entry in ipairs(mp.get_property_native('playlist') or {}) do
-			if entry.id == id then
-				index = i - 1
+	if not (found.current and only_queue) then
+		if found.current then
+			local at = find_entries({ [id] = true }).index
+			if at then
+				mp.commandv('playlist-play-index', tostring(at))
 			end
 		end
-		if not index or not mp.commandv('playlist-play-index', tostring(index)) then
-			msg.warn('could not play the stream put back into the playlist')
-			mended[id] = nil
-			return
-		end
+		remove(job.ids)
 	end
-	remove(inserted.ids)
+	release(job)
+end
+
+---@param stream HlsStream
+---@param ids table<integer, boolean>
+local function take_back(stream, ids)
+	taken_back = taken_back + 1
+	pending = { stream = stream, ids = ids, hooks = {}, tries_left = 25 }
+	put_back()
+	if pending then
+		-- the queue is at it: within milliseconds, at most half a second
+		pending.timer = mp.add_periodic_timer(0.02, put_back)
+	end
 end
 
 -- Before stream-resume.lua (50) sets a start of its own: only a start that came with the file is taken along.
-mp.add_hook('on_load', 40, function()
+mp.add_hook('on_load', 40, function(hook)
 	local id, path = playing_entry(), mp.get_property('path')
 	if not id or not path then
+		return
+	end
+	if pending and pending.ids[id] then
+		-- one of mpv's variants starts while they are about to go: held back until they have
+		hook:defer()
+		pending.hooks[#pending.hooks + 1] = hook
 		return
 	end
 	local stream = mended[id]
@@ -240,21 +331,27 @@ mp.register_event('end-file', function(event)
 	if event.reason ~= 'redirect' or not id then
 		return
 	end
-	local inserted = inserted_entries(event)
+	local ids = inserted_ids(event)
 	local stream = mended[id]
 	if stream then
 		mended[id] = nil -- mpv took the entry out
 		stream.at = stream.at + 1
 	elseif first then
 		stream = { path = first.path, options = first.options, tries = { first.path }, at = 1 }
-		for _, name in ipairs(variants(inserted.names)) do
+		for _, name in ipairs(variants(find_entries(ids).names)) do
 			stream.tries[#stream.tries + 1] = name
 		end
 	else
 		return
 	end
-	msg.info(('read as a playlist of %d: put back, try %d of %d'):format(#inserted.names, stream.at, #stream.tries))
-	put_back(stream, inserted)
+	msg.info(
+		('read as a playlist of %d: put back, try %d of %d'):format(
+			event.playlist_insert_num_entries or 0,
+			stream.at,
+			#stream.tries
+		)
+	)
+	take_back(stream, ids)
 end)
 
 mp.register_event('file-loaded', function()

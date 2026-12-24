@@ -178,6 +178,39 @@ H.run(function()
 		return mp.get_property_number('playlist-count')
 	end, 1, nil, 5)
 
+	-- Again and again: the queue puts its items back behind each replace while this script takes mpv's entries out, two
+	-- scripts at one playlist. An entry taken out by its place once was the queued file (CI, 2026-12-24).
+	local lost = {}
+	for round = 1, 12 do
+		mp.commandv('script-message-to', 'queue', 'add-files', H.media_path('second/clip2.mkv'))
+		H.wait_until(function()
+			return (mp.get_property_native('user-data/queue') or {}).count == 1
+		end, 5)
+		local name = ('fs-hls-round%d.m3u8'):format(round) .. TAGS
+		mapped[name] = always(round % 2 == 0 and 'variants/broken-first.m3u8' or 'variants/broken-last.m3u8')
+		mp.command_native({ name = 'loadfile', url = name, flags = 'replace' })
+		local function whole()
+			return plays(name)
+				and mp.get_property_number('playlist-count') == 2
+				and (mp.get_property_native('user-data/queue') or {}).count == 1
+				and (mp.get_property('playlist/1/filename') or ''):find('clip2.mkv', 1, true) ~= nil
+		end
+		H.wait_until(whole, 8)
+		H.sleep(0.15)
+		if not whole() then
+			lost[#lost + 1] = ('round %d: %s entries, %s queued'):format(
+				round,
+				tostring(mp.get_property_number('playlist-count')),
+				tostring((mp.get_property_native('user-data/queue') or {}).count)
+			)
+		end
+		mp.commandv('script-message-to', 'queue', 'clear')
+		H.wait_until(function()
+			return (mp.get_property_native('user-data/queue') or {}).count == 0
+		end, 5)
+	end
+	H.check('twelve times over, the queued file is still there and nothing else', #lost == 0, table.concat(lost, '; '))
+
 	-- 6. A file that is not FastStream's keeps mpv's reading: a playlist is the user's to open.
 	local before = state().taken_back
 	local plain = 'fs-hls-plain.m3u8'
