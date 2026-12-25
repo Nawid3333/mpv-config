@@ -134,20 +134,29 @@ local function inserted_ids(event)
 	return ids
 end
 
---- A master's variants among what mpv listed: every line a playlist of its own. Anything else (a media playlist's
---- segments, which would each play as a few seconds of "the stream") is none.
+---@param address string
+---@return boolean
+local function on_web(address)
+	return address:lower():find('^https?://') ~= nil
+end
+
+--- A master's variants among what mpv listed: the lines named as a playlist. Any other is left out: it may be a media
+--- playlist's segment, which would play as a few seconds of "the stream". A stream from the web names none but web
+--- addresses: mpv opens no file of this PC from such a playlist, a check that an address put in here would go past.
 ---@param names string[]
+---@param path string the stream's
 ---@return string[]
-local function variants(names)
+local function variants(names, path)
+	local found = {}
 	if #names > MAX_VARIANTS then
-		return {}
+		return found
 	end
 	for _, name in ipairs(names) do
-		if type(name) ~= 'string' or not named_hls(name) then
-			return {}
+		if type(name) == 'string' and named_hls(name) and (on_web(name) or not on_web(path)) then
+			found[#found + 1] = name
 		end
 	end
-	return names
+	return found
 end
 
 -- What is being put back: {stream, ids (mpv's entries), hooks (their loads, held back), timer, tries_left}
@@ -359,7 +368,7 @@ mp.register_event('end-file', function(event)
 		stream.at = stream.at + 1
 	elseif first then
 		stream = { path = first.path, options = first.options, tries = { first.path }, at = 1 }
-		for _, name in ipairs(variants(find_entries(ids).names)) do
+		for _, name in ipairs(variants(find_entries(ids).names, first.path)) do
 			stream.tries[#stream.tries + 1] = name
 		end
 	else

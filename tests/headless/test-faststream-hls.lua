@@ -169,6 +169,15 @@ H.run(function()
 	H.eq('its picture', mp.get_property_number('video-params/h'), 360)
 	H.eq('the title came along', mp.get_property('media-title'), 'Made-up episode 2')
 
+	-- 4c. A variant without an HLS name does not take the others with it.
+	local mixed = 'fs-hls-mixed.m3u8' .. TAGS
+	mapped[mixed] = always('variants/broken-mixed.m3u8')
+	send(mixed)
+	one_stream('a master with an unnamed variant', mixed)
+	H.eq('only the two others are tried', state().tries, 3)
+	H.eq('the one that loads opened', state().try, 3)
+	H.eq('its picture', mp.get_property_number('video-params/h'), 360)
+
 	-- 5. Something queued behind what plays stays queued behind the stream put back.
 	mp.commandv('script-message-to', 'queue', 'add-files', H.media_path('second/clip2.mkv'))
 	H.expect('a file is queued', function()
@@ -253,4 +262,15 @@ H.run(function()
 	H.expect('nothing opens: the banner of a stream that could not be opened', function()
 		return card('stream-error') ~= nil
 	end, true, nil, 3)
+
+	-- 8. A stream from the web whose master names files of this PC (here every variant, two of which would play): mpv
+	-- opens none of them from such a playlist, and neither does the script.
+	local web = 'fs-hls-web.m3u8' .. TAGS
+	mapped[web] = always('variants/broken-last.m3u8')
+	local taken_back = state().taken_back
+	send('https://media.invalid/' .. web)
+	H.expect('a web stream naming local files: taken back, and failed', function()
+		return state().taken_back > taken_back and state().state
+	end, 'failed', nil, 20)
+	H.eq('... none of them was tried', state().tries, 1)
 end)

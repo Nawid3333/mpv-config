@@ -12,7 +12,9 @@ function Write-Case([string]$Name, [bool]$Ok, [string]$Detail) {
 
 # -- auto-release.ps1: another run made v<day>.1 on another commit after this one had read the tags ---
 $sha = 'a' * 40
-$first = 'v' + (Get-Date).ToUniversalTime().ToString('yyyy.MM.dd', [Globalization.CultureInfo]::InvariantCulture) + '.1'
+# One moment for this and for auto-release.ps1: at midnight UTC the day could change between the two.
+function Get-Date { [datetime]::new(2026, 1, 2, 12, 0, 0, [DateTimeKind]::Utc) }
+$first = 'v2026.01.02.1'
 $second = $first -replace '\.1$', '.2'
 $made = [System.Collections.Generic.List[string]]::new()
 $made.Add($first)
@@ -37,6 +39,7 @@ try { $null = & (Join-Path $Root '.github/scripts/auto-release.ps1') -Sha $sha -
 $release = "$($calls | Where-Object { $_ -like 'release create*' })"
 Write-Case 'auto-release.ps1: a tag another run took meanwhile is left alone, the next one is released' (
     -not $failed -and $release -like "release create $second *" -and $second -in $made) "$failed released: $release"
+Remove-Item function:Get-Date
 
 # -- upstream-watch.ps1: when is a version offered? --------------------------------------------------
 . (Join-Path $Root '.github/scripts/upstream-watch.ps1') -Repo 'x/y' -Owner 'someone'
@@ -90,6 +93,11 @@ $got = & $offerNow '[{"number":1,"url":"u","state":"OPEN","title":"file: 1"}]'
 $offer.Workflows = @()
 Write-Case '... a run that breaks off after its push has the title brought up to date already' (
     $got -like 'threw*' -and @($calls | Where-Object { $_ -like 'pr edit*--title file: 2*' }).Count -eq 1) "$got; $($calls -join ' | ')"
+$null = & git -C $clone remote set-url --push origin (Join-Path $Work 'gone.git')
+$got = & $offerNow '[{"number":1,"url":"u","state":"OPEN","title":"file: 1"}]'
+$null = & git -C $clone remote set-url --push origin $bare
+Write-Case '... one that cannot push leaves the title at the version the branch holds' ($got -like 'threw*push*' -and
+    -not ($calls | Where-Object { $_ -like 'pr edit*' })) "$got; $($calls -join ' | ')"
 $null = & git -C $clone push -q origin --delete rolling 2>&1
 $got = & $offerNow '[{"number":1,"url":"u","state":"CLOSED","title":"file: 2"}]'
 Write-Case '... nor when it was closed unmerged, its branch deleted' ($got -eq '') $got

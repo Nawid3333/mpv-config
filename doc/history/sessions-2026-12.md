@@ -115,7 +115,9 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   channel off once it was read, and the analyser gets the stream's demuxer options.
 - Shader warm-up: the stamp is read again right before it starts and the lock is made in one
   step (two windows started together ran two); out of time (240 s) counts as interrupted, tried
-  again up to three times. The lock and the time limit have no test of their own at run time.
+  again up to three times. The lock and the time limit have no test of their own at run time: both
+  need a real warm-up, which compiles shaders on the GPU, and the headless tier has none (the static tier checks that the
+  time limit's exit is not recorded as a failure).
 - Workflows and tests: auto-release.ps1 took a tag another run had made for its own;
   upstream-watch.ps1 goes by the closed pull request, not by a branch left behind; both git
   hooks see a private word with an umlaut in a file name; a change of THIRD-PARTY-NOTICES.md runs

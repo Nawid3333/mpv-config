@@ -91,6 +91,26 @@ H.run(function()
 		args:sub(-300)
 	)
 	H.key('t')
+	if not phase then
+		-- a sound file beside the video, which plays with a demuxer of its own set (as FastStream's playlist files do)
+		os.remove(args_path)
+		mp.set_property('file-local-options/demuxer', 'mkv')
+		mp.commandv('audio-add', H.media_path('music-tagged/Nova Lane - Paper Lanterns.mp3'), 'select')
+		H.expect('the sound file beside the video plays', function()
+			return (mp.get_property_native('current-tracks/audio') or {}).external
+		end, true, nil, 5)
+		H.key('t')
+		H.expect('it is read', function()
+			local f = io.open(args_path, 'r')
+			args = f and f:read('*a') or ''
+			if f then
+				f:close()
+			end
+			return args:find('Paper Lanterns.mp3', 1, true) ~= nil and (state().bins or 0) > 0
+		end, true, nil, 15)
+		H.check("the video's demuxer is not forced on it", not args:find('--demuxer=', 1, true), args:sub(-300))
+		H.key('t')
+	end
 	os.remove(flag)
 	os.remove(cmd_path)
 	os.remove(args_path)

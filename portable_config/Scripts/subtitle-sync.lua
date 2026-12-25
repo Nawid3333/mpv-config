@@ -437,7 +437,13 @@ local function audio_source()
 	if not file then
 		return nil
 	end
-	return { file = file, aid = aid, channels = track['demux-channel-count'] or 2, key = file .. '|' .. tostring(aid) }
+	return {
+		file = file,
+		aid = aid,
+		channels = track['demux-channel-count'] or 2,
+		key = file .. '|' .. tostring(aid),
+		external = track.external and track['external-filename'] ~= nil,
+	}
 end
 
 local function reset_audio(key)
@@ -546,9 +552,10 @@ local function analyser_args(src, t0, t1)
 	if mp.get_property_native('cookies') then
 		args[#args + 1] = '--cookies=yes'
 	end
-	-- the demuxer options the stream plays with: ffmpeg reads FastStream's playlist files only with them
+	-- the demuxer options the stream plays with: ffmpeg reads FastStream's playlist files only with them. The demuxer
+	-- itself is the video's: a sound file added beside it is told by what it holds.
 	local demuxer = mp.get_property('demuxer') or ''
-	if demuxer ~= '' then
+	if demuxer ~= '' and not src.external then
 		args[#args + 1] = '--demuxer=' .. demuxer
 	end
 	for _, name in ipairs({ 'demuxer-lavf-o', 'stream-lavf-o' }) do

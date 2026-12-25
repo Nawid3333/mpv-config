@@ -999,6 +999,13 @@ function Invoke-StaticCheck {
         'button:episode_prev', 'button:episode_next', 'button:autoplay') {
         Test-Check $t "uosc.conf: controls has $b" ($uoscConf -match "(?m)^controls=.*\b$([regex]::Escape($b))\b")
     }
+    # uosc keeps what a script pushes under any name: under one the bar does not have, the button never gets it
+    $pushed = @(Get-ChildItem (Join-Path $Cfg 'Scripts') -Recurse -Filter *.lua | Where-Object FullName -NotMatch '[\\/]uosc[\\/]' |
+            ForEach-Object { [regex]::Matches((Get-Content -Raw -LiteralPath $_.FullName), "'set-button', '(\w+)'") } |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    $unknown = @($pushed | Where-Object { $uoscConf -notmatch "(?m)^controls=.*\bbutton:$_\b" })
+    Test-Check $t 'uosc.conf: controls has every button a script pushes by name' ($pushed -contains 'source' -and -not $unknown) (
+        "pushed: $($pushed -join ', '); not there: $($unknown -join ', ')")
     # the episode buttons and the gap after them wait for faststream-episodes.lua's flag: without
     # it uosc draws an unpushed managed button as a question mark, and the gap stays (2026-10-11)
     $episodeShown = '<user-data/faststream-episodes/shown>'
@@ -1595,7 +1602,7 @@ function Invoke-StaticCheck {
             $name, $detail = $line.Substring(5) -split ' :: ', 2
             Test-Check $t $name $line.StartsWith('PASS') "$detail"
         }
-        Test-Check $t 'gh-standins.ps1 ran all of its 9 cases' ($cases.Count -eq 9) ($out -join ' | ')
+        Test-Check $t 'gh-standins.ps1 ran all of its 10 cases' ($cases.Count -eq 10) ($out -join ' | ')
     }
     else { Add-Result $t 'the workflow scripts against a stand-in for gh' 'SKIP' "no Git for Windows' bash" }
     # shader-cache: a warm-up that ran out of time is tried again, not recorded as failed
@@ -2391,6 +2398,11 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
         foreach ($line in $broken.Lines) { $text += "#EXT-X-STREAM-INF:$($inf[$line])`n$line.m3u8`n" }
         [IO.File]::WriteAllText((Join-Path $variants $broken.Name), $text)
     }
+    # one variant without an HLS name, one that does not load, a good one
+    [IO.File]::WriteAllText((Join-Path $variants 'broken-mixed.m3u8'), ("#EXTM3U`n" +
+            "#EXT-X-STREAM-INF:$($inf.gone)`nunnamed`n" +
+            "#EXT-X-STREAM-INF:$($inf.gone2)`ngone.m3u8`n" +
+            "#EXT-X-STREAM-INF:$($inf.v360)`nv360.m3u8`n"))
     $edl = "# mpv EDL v0`n"
     foreach ($v in @(@{ Id = 0; Title = '134 - 640x360 (360p60)'; File = 'v360.mkv' }, @{ Id = 1; Title = '160 - 320x180 (180p)'; File = 'v180.mkv' })) {
         $edl += "!new_stream`n!no_clip`n!track_meta,title=%$($v.Title.Length)%$($v.Title),program_id=$($v.Id)`n$($v.File)`n"

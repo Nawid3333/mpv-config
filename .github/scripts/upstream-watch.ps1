@@ -201,13 +201,14 @@ function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     if ($LASTEXITCODE) { throw "could not commit $($Offer.File)" }
     $body = Join-Path ([System.IO.Path]::GetTempPath()) "$branch-pr.md"
     (& $Offer.Body $Offer $fileChanged) | Set-Content -Path $body -Encoding utf8
+    git -C $Root push -q -f origin "HEAD:refs/heads/$branch" | Out-Host
+    if ($LASTEXITCODE) { throw "could not push the $branch branch" }
     if ($pr) {
-        # before the push: closed after a run that broke off, its title must name what the branch held
+        # After the push, before anything else: a title may never name a version its branch did not get, or closing the
+        # pull request would skip a version nobody was offered. One that names the older is done again (above).
         & gh pr edit $pr.number --repo $Repo --title $Offer.Title --body-file $body | Out-Null
         if ($LASTEXITCODE) { throw "could not update $($pr.url)" }
     }
-    git -C $Root push -q -f origin "HEAD:refs/heads/$branch" | Out-Host
-    if ($LASTEXITCODE) { throw "could not push the $branch branch" }
     foreach ($workflow in $Offer.Workflows) {
         & gh workflow run $workflow --repo $Repo --ref $branch | Out-Host
         if ($LASTEXITCODE) { throw "could not start $workflow on $branch" }
