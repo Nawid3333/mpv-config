@@ -67,6 +67,7 @@ function gh {
         if ("$args" -like '*--state open*') { $list = @($list | Where-Object state -EQ 'OPEN') }
         return (ConvertTo-Json -InputObject $list -Compress)
     }
+    if ("$args" -like 'workflow run broken*') { $global:LASTEXITCODE = 1; return }
     if ("$args" -like 'pr create*') { return 'https://example.invalid/new' }
 }
 $offerNow = {
@@ -84,6 +85,11 @@ $got = & $offerNow '[{"number":1,"url":"u","state":"OPEN","title":"file: 2"}]'
 Write-Case '... not when an open one offers it' ($got -eq '') $got
 $got = & $offerNow '[{"number":1,"url":"u","state":"OPEN","title":"file: 1"}]'
 Write-Case '... but one whose title still names the older version is brought up to date' ($got -eq 'edit') $got
+$offer.Workflows = @('broken.yml')
+$got = & $offerNow '[{"number":1,"url":"u","state":"OPEN","title":"file: 1"}]'
+$offer.Workflows = @()
+Write-Case '... a run that breaks off after its push has the title brought up to date already' (
+    $got -like 'threw*' -and @($calls | Where-Object { $_ -like 'pr edit*--title file: 2*' }).Count -eq 1) "$got; $($calls -join ' | ')"
 $null = & git -C $clone push -q origin --delete rolling 2>&1
 $got = & $offerNow '[{"number":1,"url":"u","state":"CLOSED","title":"file: 2"}]'
 Write-Case '... nor when it was closed unmerged, its branch deleted' ($got -eq '') $got

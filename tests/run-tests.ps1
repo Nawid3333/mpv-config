@@ -1595,7 +1595,7 @@ function Invoke-StaticCheck {
             $name, $detail = $line.Substring(5) -split ' :: ', 2
             Test-Check $t $name $line.StartsWith('PASS') "$detail"
         }
-        Test-Check $t 'gh-standins.ps1 ran all of its 8 cases' ($cases.Count -eq 8) ($out -join ' | ')
+        Test-Check $t 'gh-standins.ps1 ran all of its 9 cases' ($cases.Count -eq 9) ($out -join ' | ')
     }
     else { Add-Result $t 'the workflow scripts against a stand-in for gh' 'SKIP' "no Git for Windows' bash" }
     # shader-cache: a warm-up that ran out of time is tried again, not recorded as failed

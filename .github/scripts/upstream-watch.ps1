@@ -174,8 +174,7 @@ function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     $env:GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader'
     $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
     git -C $Root fetch -q --depth=1 origin "refs/heads/$branch" 2>$null
-    # A title still naming an older version: the run that pushed this one broke off before the rest. Done again, as the
-    # title is the record once the pull request is closed.
+    # A title naming another version: done again, as the title is the record once the pull request is closed.
     if (-not $LASTEXITCODE -and $pr -and $pr.title -eq $Offer.Title) {
         $offered = git -C $Root show "FETCH_HEAD:THIRD-PARTY-NOTICES.md" | Out-String
         if ($offered.Contains($Offer.Offered)) {
@@ -200,19 +199,20 @@ function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     git -C $Root add -- $Offer.File THIRD-PARTY-NOTICES.md
     git -C $Root commit -q -m $Offer.Message
     if ($LASTEXITCODE) { throw "could not commit $($Offer.File)" }
+    $body = Join-Path ([System.IO.Path]::GetTempPath()) "$branch-pr.md"
+    (& $Offer.Body $Offer $fileChanged) | Set-Content -Path $body -Encoding utf8
+    if ($pr) {
+        # before the push: closed after a run that broke off, its title must name what the branch held
+        & gh pr edit $pr.number --repo $Repo --title $Offer.Title --body-file $body | Out-Null
+        if ($LASTEXITCODE) { throw "could not update $($pr.url)" }
+    }
     git -C $Root push -q -f origin "HEAD:refs/heads/$branch" | Out-Host
     if ($LASTEXITCODE) { throw "could not push the $branch branch" }
     foreach ($workflow in $Offer.Workflows) {
         & gh workflow run $workflow --repo $Repo --ref $branch | Out-Host
         if ($LASTEXITCODE) { throw "could not start $workflow on $branch" }
     }
-    $body = Join-Path ([System.IO.Path]::GetTempPath()) "$branch-pr.md"
-    (& $Offer.Body $Offer $fileChanged) | Set-Content -Path $body -Encoding utf8
-    if ($pr) {
-        & gh pr edit $pr.number --repo $Repo --title $Offer.Title --body-file $body | Out-Null
-        if ($LASTEXITCODE) { throw "could not update $($pr.url)" }
-        return $pr.url
-    }
+    if ($pr) { return $pr.url }
     $url = & gh pr create --repo $Repo --base main --head $branch --title $Offer.Title --body-file $body --assignee $Owner
     if ($LASTEXITCODE) { throw "could not open the pull request for $branch" }
     $url
