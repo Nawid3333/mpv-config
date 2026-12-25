@@ -429,6 +429,7 @@ H.run(function()
 		return mp.get_property_native('user-data/faststream-quality/current')
 	end, 2, nil, 8)
 	mp.set_property_native('user-data/faststream/connected', false)
+	H.sleep(0.3)
 	H.eq('its file is known: it stays a choice', labels(), '1080p,480p')
 
 	-- no answer (ask_seconds=2 here): said while its video plays, not over the next one
@@ -443,9 +444,16 @@ H.run(function()
 	mp.set_property_native('user-data/faststream/connected', true)
 	local unanswered = paged:gsub('fs%-id=t3', 'fs-id=t4'):gsub('ab12%-1%-1', 'ab12-1-2')
 	mapped[unanswered] = clip
+	local function pick_unanswered()
+		asked_for = nil
+		activate('pick:ab12-1-2')
+		H.expect('FastStream is asked for that one', function()
+			return asked_for
+		end, 'ab12-1-2', nil, 3)
+	end
 	for _, next_file in ipairs({ true, false }) do
 		H.check('a stream whose page will not answer loads', H.load(unanswered))
-		activate('pick:ab12-1-2')
+		pick_unanswered()
 		if next_file then
 			H.check('another file loads meanwhile', H.load(paged))
 		end
@@ -456,6 +464,25 @@ H.run(function()
 			not next_file
 		)
 	end
+
+	-- an answer after its video went loads nothing over the next one, and is known when that video comes back
+	pick_unanswered()
+	H.check('another file loads before the answer', H.load(paged))
+	local before_late = last_load()
+	mp.commandv('script-message', 'faststream-quality-file', 'ab12-1-2', prefix .. stem .. '_gone#t=1')
+	H.sleep(0.3)
+	H.eq('a late answer loads nothing', last_load(), before_late)
+	H.check('its video loads again', H.load(unanswered))
+	H.expect('its row has the file, without its fragment', function()
+		local row = (mp.get_property_native('user-data/faststream-quality/list') or {})[2]
+		return row and row.url
+	end, prefix .. stem .. '_gone', nil, 3)
+	-- it does not open (no such file): the page is asked again
+	activate(prefix .. stem .. '_gone')
+	H.expect('mpv tried it', last_load, prefix .. stem .. '_gone' .. unanswered:sub(#stem + #'_1080' + 1), nil, 3)
+	H.sleep(0.5)
+	H.check('the stream is opened again', H.load(unanswered))
+	pick_unanswered()
 	mp.set_property_native('user-data/faststream/connected', false)
 
 	-- a label a web page wrote in another script: the badge is cut between whole UTF-8

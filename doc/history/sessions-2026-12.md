@@ -138,3 +138,6 @@ engineering log; `AGENTS.md` holds the current state and is read first).
 - The script was run under a stand-in `mp` (28 checks: hidden without FastStream, asked, loaded with the fragment and
   the position, refused for `file:` and UNC addresses, late, for another file). The headless test has the same steps
   against a real mpv; it was not run where this was written, CI's run of it is the first.
+- CodeRabbit's review (PR #89): a question belongs to the video it was asked over (a late answer is only remembered), an
+  address that does not open is forgotten, and the rows follow faststream-episodes.lua's look at the helper instead of
+  the bare `connected`.

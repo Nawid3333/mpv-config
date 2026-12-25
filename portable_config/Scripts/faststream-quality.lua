@@ -10,8 +10,9 @@ local fragment = dofile(mp.command_native({ 'expand-path', '~~/script-modules/fa
 local opts = {
 	-- the tests' local clips: entries without a scheme are taken too
 	test_local = false,
-	-- how long FastStream may take to have the page switch (the page's menu opened, its file loaded)
-	ask_seconds = 20,
+	-- how long FastStream may take to have the page switch (the page's menu opened, its file loaded): a page behind a
+	-- fullscreen mpv is slowed down by Firefox
+	ask_seconds = 45,
 }
 options.read_options(opts, 'faststream_quality')
 
@@ -41,9 +42,10 @@ local back_to = nil -- {time, path}: where an HLS switch's restart returns to (c
 local back_wait = nil -- the timer of that way back, once the restart is done
 local seeks = 0 -- seek events so far: a newer one than the restart's means the user seeked
 
-local connected = false -- user-data/faststream/connected: FastStream hears what is asked here
-local files = {} -- pick -> its url, once FastStream said it
-local asked = nil -- {pick, path, timer}: the one it is asked for now
+local connected = false -- FastStream hears what is asked here
+local files = {} -- pick -> its url, once FastStream said it, until it does not open
+local asked = nil -- {pick, timer, over}: the one it is asked for now; over: the video it was asked over is gone
+local opening = nil -- the url switch_file loads, until it plays
 
 local function publish_returning()
 	mp.set_property_native('user-data/faststream-quality/returning', back_to ~= nil or back_wait ~= nil)
@@ -506,6 +508,7 @@ local function switch_file(file_url)
 		mp.set_property_native('user-data/auto-start/keep-pause', url)
 	end
 	mp.set_property_native('user-data/faststream-quality/last-load', { url = url, options = file_options })
+	opening = file_url
 	-- named arguments: loadfile's options come after its index (mpv 0.38+)
 	local loaded, err = mp.command_native({
 		name = 'loadfile',
@@ -531,16 +534,11 @@ end
 --- Asks FastStream for the file of an entry only the page's player can switch to; the video plays on until it comes.
 ---@param entry table
 local function ask_page(entry)
-	local path = state.path
 	asked = {
 		pick = entry.pick,
-		path = path,
 		timer = mp.add_timeout(opts.ask_seconds, function()
 			asked = nil
-			-- not over another file that plays by now
-			if path == state.path then
-				not_switched('no answer from the page')
-			end
+			not_switched('no answer from the page')
 		end),
 	}
 	mp.commandv('script-message', PICK_MESSAGE, entry.pick)
@@ -551,15 +549,16 @@ mp.register_script_message(FILE_MESSAGE, function(pick, url)
 	if not asked or pick ~= asked.pick then
 		return
 	end
-	local path = asked.path
+	local over = asked.over
 	forget_asked()
 	if not loadable(url) then
 		return
 	end
+	url = path_without_fragment(url)
 	files[pick] = url
 	recompute()
-	-- another file by now: this one's list is gone
-	if loaded and path == state.path then
+	-- too late for its video: known once that one comes back
+	if not over then
 		switch_file(url)
 	end
 end)
@@ -661,13 +660,27 @@ end)
 mp.register_event('file-loaded', function()
 	state.path = mp.get_property('path')
 	loaded = true
+	opening = nil
 	read_variants()
 	recompute()
 end)
 
-mp.register_event('end-file', function()
+mp.register_event('end-file', function(event)
 	loaded = false
 	back_to = nil
+	if asked then
+		asked.over = true
+		asked.timer:kill()
+	end
+	-- an address of the page that does not open (they run out): the page is asked again the next time
+	if opening and event.reason == 'error' then
+		for pick, file in pairs(files) do
+			if file == opening then
+				files[pick] = nil
+			end
+		end
+		opening = nil
+	end
 	if back_wait then
 		back_wait:kill()
 		back_wait = nil
@@ -705,9 +718,9 @@ mp.observe_property('idle-active', 'bool', function(_, idle)
 	end
 end)
 
--- FastStream sets it over JSON IPC, a moment after the stream started; false once it lets go.
-mp.observe_property('user-data/faststream/connected', 'native', function(_, value)
-	connected = value == true or value == 'yes' or value == 'true'
+-- faststream-episodes.lua's look at FastStream's helper, a stopped one included.
+mp.observe_property('user-data/faststream-episodes/connected', 'native', function(_, value)
+	connected = value == true
 	recompute()
 end)
 
