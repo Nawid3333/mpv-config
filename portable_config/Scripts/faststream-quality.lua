@@ -438,7 +438,10 @@ function recompute()
 	if list and current then
 		-- uosc badges stay short: a variant's frame rate does not fit beside its height, so the height alone.
 		local entry = list[current]
-		local label = (not entry.url and #entry.label > 5) and (entry.height .. 'p') or entry.label
+		-- A page's own label may go on ("1080p — 2.1 GB"): its first word.
+		local label = (not entry.url and #entry.label > 5) and (entry.height .. 'p')
+			or entry.label:match('^(%w+)%W')
+			or entry.label
 		data.badge = utf8_prefix(label, 5)
 	end
 	mp.set_property_native('user-data/faststream-quality/button', data) -- for the tests
