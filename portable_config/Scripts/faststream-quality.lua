@@ -535,8 +535,12 @@ local function ask_page(entry)
 		pick = entry.pick,
 		path = state.path,
 		timer = mp.add_timeout(opts.ask_seconds, function()
+			-- not over another file that plays by now
+			local here = asked.path == state.path
 			asked = nil
-			not_switched('no answer from the page')
+			if here then
+				not_switched('no answer from the page')
+			end
 		end),
 	}
 	mp.commandv('script-message', PICK_MESSAGE, entry.pick)
@@ -674,10 +678,6 @@ end)
 -- The fragment comes with `path`, known before the file loads: the button is ready as
 -- soon as the address is.
 mp.observe_property('path', 'string', function(_, path)
-	-- what the page was asked for belongs to the file before: no "no answer" over this one
-	if asked and path ~= asked.path then
-		forget_asked()
-	end
 	if path then
 		state.path = path
 		recompute()
