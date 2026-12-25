@@ -140,19 +140,29 @@ local function on_web(address)
 	return address:lower():find('^https?://') ~= nil
 end
 
---- A master's variants among what mpv listed: the lines named as a playlist. Any other is left out: it may be a media
---- playlist's segment, which would play as a few seconds of "the stream". A stream from the web names none but web
---- addresses: mpv opens no file of this PC from such a playlist, a check that an address put in here would go past.
+--- A master's variants among what mpv listed: the lines named as a playlist, then those without any suffix, which only
+--- count beside a named one (a media playlist lists no playlist). Any other line is a segment, which would play as a few
+--- seconds of "the stream". A stream from the web names none but web addresses: mpv opens no file of this PC from such a
+--- playlist, a check that an address put in here would go past.
 ---@param names string[]
 ---@param path string the stream's
 ---@return string[]
 local function variants(names, path)
-	local found = {}
+	local found, unnamed = {}, {}
 	if #names > MAX_VARIANTS then
 		return found
 	end
 	for _, name in ipairs(names) do
-		if type(name) == 'string' and named_hls(name) and (on_web(name) or not on_web(path)) then
+		if type(name) == 'string' and (on_web(name) or not on_web(path)) then
+			if named_hls(name) then
+				found[#found + 1] = name
+			elseif not name:match('^[^?#]*'):find('%.[^./\\]*$') then
+				unnamed[#unnamed + 1] = name
+			end
+		end
+	end
+	if #found > 0 then
+		for _, name in ipairs(unnamed) do
 			found[#found + 1] = name
 		end
 	end
@@ -325,7 +335,8 @@ mp.add_hook('on_load', 40, function(hook)
 	if address ~= stream.path then
 		-- a variant in the stream's place: `path` stays the stream FastStream sent, as with a ytdl page
 		mp.set_property('stream-open-filename', address)
-	elseif not named_hls(address) and not stream.options['sub-files'] then
+	end
+	if not named_hls(address) and not stream.options['sub-files'] then
 		-- ffmpeg refuses this one by its name and type: told what it is. Not with subtitle files of the page's: the
 		-- format holds for every file ffmpeg opens for this entry, and they would not open as HLS.
 		mp.set_property('file-local-options/demuxer-lavf-format', 'hls')

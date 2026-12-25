@@ -2398,6 +2398,10 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
         foreach ($line in $broken.Lines) { $text += "#EXT-X-STREAM-INF:$($inf[$line])`n$line.m3u8`n" }
         [IO.File]::WriteAllText((Join-Path $variants $broken.Name), $text)
     }
+    # the same with the good one named without any suffix
+    Copy-Item (Join-Path $variants 'v360.m3u8') (Join-Path $variants 'plain')
+    [IO.File]::WriteAllText((Join-Path $variants 'broken-unnamed.m3u8'), ("#EXTM3U`n" +
+            "#EXT-X-STREAM-INF:$($inf.v360)`nplain`n#EXT-X-STREAM-INF:$($inf.gone)`ngone.m3u8`n"))
     # one variant without an HLS name, one that does not load, a good one
     [IO.File]::WriteAllText((Join-Path $variants 'broken-mixed.m3u8'), ("#EXTM3U`n" +
             "#EXT-X-STREAM-INF:$($inf.gone)`nunnamed`n" +

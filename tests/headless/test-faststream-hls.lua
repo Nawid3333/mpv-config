@@ -174,8 +174,15 @@ H.run(function()
 	mapped[mixed] = always('variants/broken-mixed.m3u8')
 	send(mixed)
 	one_stream('a master with an unnamed variant', mixed)
-	H.eq('only the two others are tried', state().tries, 3)
-	H.eq('the one that loads opened', state().try, 3)
+	H.eq('the one that loads opened, before the unnamed one', state().try, 3)
+	H.eq('its picture', mp.get_property_number('video-params/h'), 360)
+
+	-- 4d. The only variant that loads has no HLS name: tried last, and told what it is.
+	local unnamed = 'fs-hls-unnamed.m3u8' .. TAGS
+	mapped[unnamed] = always('variants/broken-unnamed.m3u8')
+	send(unnamed)
+	one_stream('a master whose only good variant is unnamed', unnamed)
+	H.eq('the unnamed one opened, last', state().try, 3)
 	H.eq('its picture', mp.get_property_number('video-params/h'), 360)
 
 	-- 5. Something queued behind what plays stays queued behind the stream put back.
