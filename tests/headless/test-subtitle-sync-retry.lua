@@ -91,7 +91,7 @@ H.run(function()
 		args:sub(-300)
 	)
 	H.key('t')
-	if not phase then
+	if (phase or '') == '' then
 		-- a sound file beside the video, which plays with a demuxer of its own set (as FastStream's playlist files do)
 		os.remove(args_path)
 		mp.set_property('file-local-options/demuxer', 'mkv')
