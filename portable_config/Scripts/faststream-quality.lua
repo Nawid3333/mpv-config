@@ -10,12 +10,18 @@ local fragment = dofile(mp.command_native({ 'expand-path', '~~/script-modules/fa
 local opts = {
 	-- the tests' local clips: entries without a scheme are taken too
 	test_local = false,
+	-- how long FastStream may take to have the page switch (the page's menu opened, its file loaded)
+	ask_seconds = 20,
 }
 options.read_options(opts, 'faststream_quality')
 
 -- the fragment item the FastStream host appends the qualities list under
 local QUALITY_MARKER = 'fs-quality='
 local MENU_TYPE = 'faststream-quality'
+-- An entry with a `pick` in place of a url: only the page's player can switch to it. FastStream is asked with the
+-- first message and answers with the second, `<pick> <url>`, the url empty when the page did not switch.
+local PICK_MESSAGE = 'faststream-quality-pick'
+local FILE_MESSAGE = 'faststream-quality-file'
 
 local script_name = mp.get_script_name()
 
@@ -34,6 +40,10 @@ local variants = nil -- {source = 'editions' | 'tracks', list = {...}, current =
 local back_to = nil -- {time, path}: where an HLS switch's restart returns to (choose)
 local back_wait = nil -- the timer of that way back, once the restart is done
 local seeks = 0 -- seek events so far: a newer one than the restart's means the user seeked
+
+local connected = false -- user-data/faststream/connected: FastStream hears what is asked here
+local files = {} -- pick -> its url, once FastStream said it
+local asked = nil -- {pick, path, timer}: the one it is asked for now
 
 local function publish_returning()
 	mp.set_property_native('user-data/faststream-quality/returning', back_to ~= nil or back_wait ~= nil)
@@ -78,21 +88,35 @@ local function path_without_fragment(path)
 	return hash and path:sub(1, hash - 1) or path
 end
 
---- One entry {label, height, url}, or nil: http(s) only (the list comes from a web page); local paths with test_local.
----@param raw any
----@return table|nil
-local function parse_entry(raw)
-	if type(raw) ~= 'table' or type(raw.url) ~= 'string' or raw.url == '' then
-		return nil
+--- Whether an address may be loaded: http(s) only (it comes from a web page); local paths with test_local.
+---@param url any
+---@return boolean
+local function loadable(url)
+	if type(url) ~= 'string' or url == '' then
+		return false
 	end
-	local scheme = raw.url:match('^([%a][%w%+%.%-]*):')
+	local scheme = url:match('^([%a][%w%+%.%-]*):')
 	-- a one-letter "scheme" is a drive letter: a local path, as no scheme is
 	if scheme and #scheme > 1 then
 		scheme = scheme:lower()
-		if scheme ~= 'http' and scheme ~= 'https' then
-			return nil
-		end
-	elseif not opts.test_local then
+		return scheme == 'http' or scheme == 'https'
+	end
+	return opts.test_local
+end
+
+--- One entry {label, height, url}, or with a `pick` and no url while only the page can switch to it, or nil.
+---@param raw any
+---@return table|nil
+local function parse_entry(raw)
+	if type(raw) ~= 'table' then
+		return nil
+	end
+	local url, pick = raw.url, nil
+	if url == nil and type(raw.pick) == 'string' then
+		pick = raw.pick:match('^[%w_%-]+$')
+		url = pick and files[pick]
+	end
+	if not (url and loadable(url)) and not (pick and not url) then
 		return nil
 	end
 	local height = tonumber(raw.height) or 0
@@ -100,8 +124,9 @@ local function parse_entry(raw)
 		height = 0
 	end
 	return {
-		url = raw.url,
-		value = raw.url,
+		url = url,
+		pick = pick,
+		value = url or ('pick:' .. pick),
 		height = height,
 		label = (type(raw.label) == 'string' and raw.label ~= '' and raw.label)
 			or (height > 0 and (height .. 'p') or '?'),
@@ -109,7 +134,7 @@ local function parse_entry(raw)
 end
 
 --- The qualities `path`'s fragment carries, or nil without a valid list: a tag that
---- keeps fewer than two usable entries is no list.
+--- keeps fewer than two usable entries is no list. Without FastStream, those only the page can switch to are left out.
 ---@param path string
 ---@return table|nil
 local function quality_list(path)
@@ -122,17 +147,21 @@ local function quality_list(path)
 		msg.warn('fs-quality is not a JSON array of qualities')
 		return nil
 	end
-	local entries = {}
+	local entries, unheard = {}, false
 	for _, item in ipairs(list) do
 		local entry = parse_entry(item)
-		if entry then
+		if entry and not entry.url and not connected then
+			unheard = true
+		elseif entry then
 			entries[#entries + 1] = entry
 		else
 			msg.warn('fs-quality has an entry without a usable url, left out')
 		end
 	end
 	if #entries < 2 then
-		msg.warn('fs-quality keeps fewer than two entries with a usable url')
+		if not unheard then
+			msg.warn('fs-quality keeps fewer than two entries with a usable url')
+		end
 		return nil
 	end
 	return entries
@@ -439,9 +468,14 @@ local function path_fragment(path)
 	return hash and path:sub(hash) or ''
 end
 
---- Loads the page's file `entry` from where the video is.
----@param entry table
-local function switch_file(entry)
+---@param reason string
+local function not_switched(reason)
+	mp.commandv('script-message-to', 'notify', 'show', 'faststream-quality', 'Quality not switched', reason, '4')
+end
+
+--- Loads the page's file `file_url` from where the video is.
+---@param file_url string
+local function switch_file(file_url)
 	-- the request headers and title the stream came with: without them a CDN that checks Referer refuses the next file
 	local file_options = fragment.reopen_options()
 	local time = mp.get_property_number('time-pos')
@@ -462,7 +496,7 @@ local function switch_file(entry)
 			file_options[name] = tostring(delay)
 		end
 	end
-	local url = entry.url .. path_fragment(state.path)
+	local url = file_url .. path_fragment(state.path)
 	if mp.get_property_native('pause') then
 		file_options['pause'] = 'yes'
 		-- auto-start.lua unpauses every new file; this one is the paused file in another quality, so it stays paused
@@ -480,17 +514,48 @@ local function switch_file(entry)
 	-- a refused loadfile (an option mpv does not take) only says so here (checklist 3)
 	if loaded == nil then
 		msg.warn('could not open ' .. url .. ': ' .. tostring(err))
-		mp.commandv(
-			'script-message-to',
-			'notify',
-			'show',
-			'faststream-quality',
-			'Quality not switched',
-			tostring(err),
-			'4'
-		)
+		not_switched(tostring(err))
 	end
 end
+
+local function forget_asked()
+	if asked then
+		asked.timer:kill()
+		asked = nil
+	end
+end
+
+--- Asks FastStream for the file of an entry only the page's player can switch to; the video plays on until it comes.
+---@param entry table
+local function ask_page(entry)
+	asked = {
+		pick = entry.pick,
+		path = state.path,
+		timer = mp.add_timeout(opts.ask_seconds, function()
+			asked = nil
+			not_switched('no answer from the page')
+		end),
+	}
+	mp.commandv('script-message', PICK_MESSAGE, entry.pick)
+end
+
+-- Only for the entry asked for. FastStream says itself why the page did not switch.
+mp.register_script_message(FILE_MESSAGE, function(pick, url)
+	if not asked or pick ~= asked.pick then
+		return
+	end
+	local path = asked.path
+	forget_asked()
+	if not loadable(url) then
+		return
+	end
+	files[pick] = url
+	recompute()
+	-- another file by now: this one's list is gone
+	if loaded and path == state.path then
+		switch_file(url)
+	end
+end)
 
 --- Plays the row with this value; the playing row, one not in the list, or any while a file loads: nothing.
 ---@param value string
@@ -509,8 +574,14 @@ local function choose(value)
 	if not entry or index == state.current or not loaded then
 		return
 	end
+	-- the latest pick counts
+	forget_asked()
 	if entry.url then
-		switch_file(entry)
+		switch_file(entry.url)
+		return
+	end
+	if entry.pick then
+		ask_page(entry)
 		return
 	end
 	-- file-local, as the edition: a track id is this file's own, and `vid` itself stays
@@ -625,6 +696,12 @@ mp.observe_property('idle-active', 'bool', function(_, idle)
 		variants = nil
 		recompute()
 	end
+end)
+
+-- FastStream sets it over JSON IPC, a moment after the stream started; false once it lets go.
+mp.observe_property('user-data/faststream/connected', 'native', function(_, value)
+	connected = value == true or value == 'yes' or value == 'true'
+	recompute()
 end)
 
 -- as the other managed buttons: uosc may start after this script, and the first push

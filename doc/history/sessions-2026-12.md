@@ -128,3 +128,13 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   variants left to try. By reading only: the queue putting a second copy of an item in when a
   replace came between two of them (not seen in 24 rounds with the old code), and the screen's size
   compared after another player's warm-up (headless mpv has no screen).
+
+## 2026-12-25: qualities only the page's player can make
+
+- FastStream sends an entry of `fs-quality=` without a url, but with a `pick`, for a quality its page makes a file only
+  when its own menu picks it; the Quality menu had no list at all on such sites. faststream-quality.lua asks
+  FastStream for it and loads the file it answers with (doc/scripts.md). No change to the helper: its allowlist lets
+  `faststream-*` script messages through both ways.
+- The script was run under a stand-in `mp` (28 checks: hidden without FastStream, asked, loaded with the fragment and
+  the position, refused for `file:` and UNC addresses, late, for another file). The headless test has the same steps
+  against a real mpv; it was not run where this was written, CI's run of it is the first.

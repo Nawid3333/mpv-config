@@ -389,6 +389,48 @@ H.run(function()
 		loads_before
 	)
 
+	-- an entry only the page's player can switch to: a choice while FastStream hears what is asked here; it is asked,
+	-- and the file it answers with loads like any other entry's
+	local paged = stem
+		.. '_1080#fs-id=t3&fs-quality='
+		.. encode(utils.format_json({
+			{ label = '1080p', height = 1080, url = prefix .. stem .. '_1080' },
+			{ label = '480p', height = 480, pick = 'ab12-1-1' },
+		}))
+	mapped[paged] = clip
+	H.check('a stream with an entry of the page alone loads', H.load(paged))
+	H.eq('without FastStream it is no choice', mp.get_property_native('user-data/faststream-quality/list'), nil)
+	mp.set_property_native('user-data/faststream/connected', true)
+	H.expect('with FastStream it is one', labels, '1080p,480p', nil, 3)
+	local asked_for = nil
+	mp.register_script_message('faststream-quality-pick', function(pick)
+		asked_for = pick
+	end)
+	local function last_load()
+		return (mp.get_property_native('user-data/faststream-quality/last-load') or {}).url
+	end
+	local before_pick = last_load()
+	for _, refused in ipairs({ '', 'file:///C:/x.mp4' }) do
+		asked_for = nil
+		activate('pick:ab12-1-1')
+		H.expect('FastStream is asked for it', function()
+			return asked_for
+		end, 'ab12-1-1', nil, 3)
+		mp.commandv('script-message', 'faststream-quality-file', 'ab12-1-1', refused)
+		H.sleep(0.3)
+		H.eq(('an answer of "%s" loads nothing'):format(refused), last_load(), before_pick)
+	end
+	local paged_480 = stem .. '_480' .. paged:sub(#stem + #'_1080' + 1)
+	mapped[paged_480] = clip
+	activate('pick:ab12-1-1')
+	mp.commandv('script-message', 'faststream-quality-file', 'ab12-1-1', prefix .. stem .. '_480')
+	H.expect('its file loads, with the same fragment', last_load, prefix .. paged_480, nil, 3)
+	H.expect('it is the current one', function()
+		return mp.get_property_native('user-data/faststream-quality/current')
+	end, 2, nil, 8)
+	mp.set_property_native('user-data/faststream/connected', false)
+	H.eq('its file is known: it stays a choice', labels(), '1080p,480p')
+
 	-- a label a web page wrote in another script: the badge is cut between whole UTF-8
 	-- characters (issue #96: a cut by bytes left half of one)
 	local wide = stem
