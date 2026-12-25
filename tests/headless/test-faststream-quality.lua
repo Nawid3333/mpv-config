@@ -185,11 +185,14 @@ local function variants()
 	local function applied()
 		return mp.get_property_number('user-data/gpu-toggles/applied')
 	end
+	local before = applied()
 	mp.commandv('script-message-to', 'gpu_toggles', 'set-screen', '640x360')
 	mp.commandv('script-message-to', 'gpu_toggles', 'set-upscale', '3')
 	H.expect('180p on a 360-line screen (2x): the Movie chain is FSRCNNX', function()
 		return chain():find('FSRCNNX', 1, true) ~= nil
 	end, true, nil, 3)
+	-- waited for: an action is counted only after its shaders are set
+	H.expect('... two actions', applied, before + 2, nil, 3)
 	local actions = applied()
 	activate(row_value(1))
 	H.expect('switched to 360p (1x): FSRCNNX goes', function()
