@@ -79,3 +79,52 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   status. When to run the tier is in AGENTS.md's Testing: after a GPU driver or Windows
   feature update, a new screen or GPU, a change to the shaders, chains or renderer/hwdec
   options, and otherwise once a year.
+
+## 2026-12-24: a stream read as a playlist (issue #87)
+
+- The report: in long series sessions autoplay sometimes stops, and now and then three stream
+  entries show instead of the Quality menu. The second half is reproduced: one variant of an HLS
+  master whose first segment does not load makes ffmpeg fail the whole open, and mpv's playlist
+  parser then lists the master's variants as entries (three for a master with three).
+  A missing or invalid variant playlist does not do it. The first half follows from it by the code: the
+  variants' addresses are not the one FastStream sent, and its autoplay only counts an end of that one.
+- Not established: that this is what happened in his sessions (no log of mpv's from them), and why a
+  segment would fail at a hand-off. The helper's log fits: seven times in three evenings an
+  autoplay hand-off was followed within 35 s by a closed mpv and the same kind of stream sent anew.
+- faststream-hls.lua puts the stream back (doc/scripts.md). Checked over a local HTTP server too: a
+  variant's segment answering 404 (the first variant plays, under the address sent), a master
+  without an HLS name (opens whole, both qualities), a healthy one (untouched), one with nothing
+  that loads (the banner). mpv's own playlist was up for about 10 ms each time.
+- The first version took mpv's entries out by their place in the playlist. CI showed the race with
+  the queue, which puts its items back at the same moment: the queued file was taken out instead
+  (2 of 12 rounds here). Now one `loadfile replace` does it all.
+
+## 2026-12-24: a review of the whole repository
+
+- 17 findings by reading and the six leads of TODO.md; each fix below had its test red first,
+  except where it says so.
+- Player: a quality switched inside a stream picks the upscale chain again (it kept the old
+  size's until the next file); the Up next list closes after a press let go outside it (it
+  stayed open and held uosc's bar up); something queued on an mpv idle with a file that did not
+  open plays; a private stream's subtitle files go when it leaves the queue unplayed; c does not
+  take "Episode 12"'s subtitles for "Episode 1"; Position > Reset is 100 while the sync panel
+  lifts the subtitles; the open Source menu follows a file change; the Source button reaches a
+  uosc that starts late; "Play in a new window" says when the launcher is not there.
+- Sync panel: an audio read that broke off part-way is read again at the next opening, one that
+  never ends is stopped after 120 s, a failed part of 5.1 sound no longer turns the centre
+  channel off once it was read, and the analyser gets the stream's demuxer options.
+- Shader warm-up: the stamp is read again right before it starts and the lock is made in one
+  step (two windows started together ran two); out of time (240 s) counts as interrupted, tried
+  again up to three times. The lock and the time limit have no test of their own at run time: both
+  need a real warm-up, which compiles shaders on the GPU, and the headless tier has none (the static tier checks that the
+  time limit's exit is not recorded as a failure).
+- Workflows and tests: auto-release.ps1 took a tag another run had made for its own;
+  upstream-watch.ps1 goes by the closed pull request, not by a branch left behind; both git
+  hooks see a private word with an umlaut in a file name; a change of THIRD-PARTY-NOTICES.md runs
+  the suite; the static guards read every own Lua file, folders too. try-gpu.ps1 records a device
+  lost in the warm-up and gpu-warm-cache fails without a result: both by reading, not run.
+- CodeRabbit read the pull request: nine of its eleven findings were real and are fixed. The one that
+  mattered: a stream put back that then ended in an error (not in a redirect) stopped there, with
+  variants left to try. By reading only: the queue putting a second copy of an item in when a
+  replace came between two of them (not seen in 24 rounds with the old code), and the screen's size
+  compared after another player's warm-up (headless mpv has no screen).

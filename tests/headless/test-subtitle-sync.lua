@@ -211,7 +211,7 @@ H.run(function()
 	-- A read the track switch aborts: its end came after the next read began, cleared that
 	-- one's handle (quick switching left ffmpeg reads running side by side) and said it
 	-- failed. A stand-in for ffmpeg that answers after 2 s keeps the first read running.
-	local tmp = os.getenv('TEMP') or os.getenv('TMP') or '.'
+	local tmp = H.root:gsub('/', '\\') -- this run's own folder: two suites at once must not share the files
 	local ass_path = tmp .. '\\subsync-stand-in.ass'
 	local cmd_path = tmp .. '\\subsync-slow-ffmpeg.cmd'
 	local ass = assert(io.open(ass_path, 'w'))

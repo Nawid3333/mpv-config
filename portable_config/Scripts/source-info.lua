@@ -112,7 +112,8 @@ local function copy(value)
 	end
 end
 
-local last_button_json = nil
+local last_button_json = nil -- what uosc last got
+local retry = nil
 
 local function update_button()
 	local data = {
@@ -127,8 +128,25 @@ local function update_button()
 	mp.set_property_native('user-data/source-info/badge', data.badge or '') -- for the tests
 	local json = utils.format_json(data)
 	if json and json ~= last_button_json then
-		last_button_json = json
-		mp.commandv('script-message-to', 'uosc', 'set-button', 'source', json)
+		-- Remembered only once sent: uosc may start after this script, and is then asked again every second.
+		if mp.commandv('script-message-to', 'uosc', 'set-button', 'source', json) then
+			last_button_json = json
+		end
+	end
+	local sent = json ~= nil and json == last_button_json
+	mp.set_property_native('user-data/source-info/sent', sent) -- for the tests
+	if not sent and not retry then
+		retry = mp.add_periodic_timer(1, function()
+			update_button()
+		end)
+	elseif sent and retry then
+		retry:kill()
+		retry = nil
+		-- a uosc only just started may not listen yet: once more a second later
+		mp.add_timeout(1, function()
+			last_button_json = nil
+			update_button()
+		end)
 	end
 end
 
@@ -202,7 +220,8 @@ local function menu_items()
 	return items, stream, origin, page
 end
 
-local function build_menu()
+---@param update boolean|nil refreshes the open menu instead of opening it
+local function build_menu(update)
 	local items, stream, origin, page = menu_items()
 	mp.set_property_native('user-data/source-info/links', { stream = stream, origin = origin, page = page })
 
@@ -219,7 +238,11 @@ local function build_menu()
 		callback = { script_name, 'menu-callback' },
 	})
 	if json then
-		mp.commandv('script-message-to', 'uosc', 'open-menu', json)
+		if update then
+			mp.commandv('script-message-to', 'uosc', 'update-menu', json)
+		else
+			mp.commandv('script-message-to', 'uosc', 'open-menu', json)
+		end
 	else
 		msg.error('source menu JSON: ' .. tostring(err))
 	end
@@ -357,9 +380,22 @@ mp.register_script_message('links-for', function(path)
 	state = saved
 end)
 
+-- uosc keeps the menu open over a file change: its rows would still open and copy the last file's links.
+local function refresh_menu()
+	if mp.get_property_native('user-data/uosc/menu/type') == 'source-menu' then
+		build_menu(true)
+	end
+end
+
 mp.register_event('file-loaded', function()
 	state.path = mp.get_property('path')
 	update_button()
+	refresh_menu()
+end)
+mp.observe_property('idle-active', 'bool', function(_, idle)
+	if idle then
+		refresh_menu()
+	end
 end)
 
 -- Both sides of the ytdl hook's rewrite of stream-open-filename; priority 11 runs after ytdl_hook's on_load (10).

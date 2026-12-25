@@ -139,7 +139,8 @@ function Invoke-MpvSetup {
     catch { Write-Verbose "AVX2 check: $_" }
 
     # -- 2. the config ------------------------------------------------------------------
-    $dir = [IO.Path]::GetFullPath($InstallDir)
+    # from PowerShell's own folder: .NET's is where the process was started, whatever Set-Location said since
+    $dir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir)
     if (Test-Path -LiteralPath $dir) {
         if (Test-Path -LiteralPath (Join-Path $dir '.git')) {
             Write-Host "$dir is a git clone of this config - update it with its updater.bat instead." -ForegroundColor Red

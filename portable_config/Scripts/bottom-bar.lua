@@ -51,6 +51,7 @@ local function publish()
 end
 
 -- Takes a sub-pos change this script did not make as the user's own; read before every write, as observers come late.
+---@return boolean|nil reset the lift was written over by Position > Reset, also where the user's position stays 100
 local function adopt_user_pos()
 	local current = mp.get_property_number('sub-pos')
 	if not current then
@@ -58,6 +59,10 @@ local function adopt_user_pos()
 	end
 	if written_pos == nil then
 		user_pos = current
+	elseif current == 100 and written_pos ~= 100 then
+		-- Position > Reset (input.conf) sets 100 outright: no step from the lifted value
+		user_pos, written_pos = 100, 100
+		return true
 	elseif math.abs(current - written_pos) > 0.001 then
 		-- a step made while lifted is a step from the user's own position: the step
 		-- from what was written (set_pos clamps, so the lift is not always the difference)
@@ -176,8 +181,8 @@ mp.observe_property('sub-pos', 'number', function()
 	-- position to come back to, and the lift is computed again from there
 	-- (this script's own write changes no user position: no loop)
 	local before = user_pos
-	adopt_user_pos()
-	if user_pos ~= before then
+	local reset = adopt_user_pos()
+	if reset or user_pos ~= before then
 		update()
 	end
 end)

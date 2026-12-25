@@ -116,7 +116,7 @@ function Get-Watch([hashtable]$Rec) {
         & $add 'PSScriptAnalyzer' $psa (Test-NewerVersion $Rec['PSScriptAnalyzer'].Recorded $psa) "https://www.powershellgallery.com/packages/PSScriptAnalyzer/$psa" 'move $version in powershell-lint.yml, then fix what the new rules find'
     }
     catch { & $fail 'PSScriptAnalyzer' $_.Exception.Message }
-    & $tag 'stylua' 'JohnnyMorganz/StyLua' 'move version: in lint-lua.yml and stylua.targetReleaseVersion in .vscode/settings.json, reformat with it'
+    & $tag 'stylua' 'JohnnyMorganz/StyLua' 'move version: in lint-lua.yml, reformat with it (the editor takes the latest by itself)'
     & $tag 'uosc' 'tomasklaen/uosc' 'update the folder, re-apply every "Local change" (AGENTS.md lists them)'
     & $commit 'thumbfast' 'po5/thumbfast' 'thumbfast.lua' 'take its new commits into thumbfast.lua, keep every "Local change" (THIRD-PARTY-NOTICES.md lists them)'
     & $commit 'autoload.lua' 'mpv-player/mpv' 'TOOLS/lua/autoload.lua' 'offered on a pull request (autoload-update)'
@@ -153,12 +153,20 @@ function Format-Report($Rows, [hashtable]$Offers = @{}) {
 
 # One rolling pull request for an item kept unchanged from upstream: $Offer.Write puts the new files in place and moves their notice row; the branch, made
 # from $Base, is pushed, the workflows started on it, the pull request opened or brought up to
-# date. A branch whose THIRD-PARTY-NOTICES.md holds $Offer.Offered offers this version already:
-# its pull request is open, or was closed unmerged, which skips the version until a newer one
-# comes. The pull request's link, or $null.
+# date. A branch whose THIRD-PARTY-NOTICES.md holds $Offer.Offered under an open pull request
+# offers this version already. One closed unmerged (its title names the version) skips that
+# version until a newer one comes; the closed pull request is the record, not the branch, which a
+# run that failed half-way leaves behind and mpv-update-closed.yml deletes. The pull request's
+# link, or $null.
 function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     $branch = $Offer.Branch
-    $pr = Get-First (Invoke-GhJson @('pr', 'list', '--repo', $Repo, '--state', 'open', '--head', $branch, '--json', 'number,url'))
+    $prs = @(Invoke-GhJson @('pr', 'list', '--repo', $Repo, '--state', 'all', '--head', $branch, '--limit', '100', '--json', 'number,url,state,title'))
+    $pr = Get-First ($prs | Where-Object state -EQ 'OPEN')
+    $refused = Get-First ($prs | Where-Object { $_.state -eq 'CLOSED' -and $_.title -eq $Offer.Title })
+    if (-not $pr -and $refused) {
+        Write-Host "$($Offer.Title): $($refused.url) was closed unmerged, skipped until a newer one."
+        return $null
+    }
     $auth = [Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes("x-access-token:$env:GH_TOKEN"))
     # through git's environment, not its command line, where any process could read it (git-lfs
     # reads the same configuration for the upload)
@@ -166,11 +174,12 @@ function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     $env:GIT_CONFIG_KEY_0 = 'http.https://github.com/.extraheader'
     $env:GIT_CONFIG_VALUE_0 = "AUTHORIZATION: basic $auth"
     git -C $Root fetch -q --depth=1 origin "refs/heads/$branch" 2>$null
-    if (-not $LASTEXITCODE) {
+    # A title naming another version: done again, as the title is the record once the pull request is closed.
+    if (-not $LASTEXITCODE -and $pr -and $pr.title -eq $Offer.Title) {
         $offered = git -C $Root show "FETCH_HEAD:THIRD-PARTY-NOTICES.md" | Out-String
         if ($offered.Contains($Offer.Offered)) {
-            Write-Host "Branch $branch offers $($Offer.Version) already$($pr ? " ($($pr.url))" : ' (its pull request was closed unmerged: skipped until a newer one)')."
-            return $pr ? $pr.url : $null
+            Write-Host "Branch $branch offers $($Offer.Version) already ($($pr.url))."
+            return $pr.url
         }
     }
     git -C $Root config user.name 'github-actions[bot]'
@@ -190,19 +199,21 @@ function Submit-Rolling([hashtable]$Offer, [string]$Root, [string]$Base) {
     git -C $Root add -- $Offer.File THIRD-PARTY-NOTICES.md
     git -C $Root commit -q -m $Offer.Message
     if ($LASTEXITCODE) { throw "could not commit $($Offer.File)" }
+    $body = Join-Path ([System.IO.Path]::GetTempPath()) "$branch-pr.md"
+    (& $Offer.Body $Offer $fileChanged) | Set-Content -Path $body -Encoding utf8
     git -C $Root push -q -f origin "HEAD:refs/heads/$branch" | Out-Host
     if ($LASTEXITCODE) { throw "could not push the $branch branch" }
+    if ($pr) {
+        # After the push, before anything else: a title may never name a version its branch did not get, or closing the
+        # pull request would skip a version nobody was offered. One that names the older is done again (above).
+        & gh pr edit $pr.number --repo $Repo --title $Offer.Title --body-file $body | Out-Null
+        if ($LASTEXITCODE) { throw "could not update $($pr.url)" }
+    }
     foreach ($workflow in $Offer.Workflows) {
         & gh workflow run $workflow --repo $Repo --ref $branch | Out-Host
         if ($LASTEXITCODE) { throw "could not start $workflow on $branch" }
     }
-    $body = Join-Path ([System.IO.Path]::GetTempPath()) "$branch-pr.md"
-    (& $Offer.Body $Offer $fileChanged) | Set-Content -Path $body -Encoding utf8
-    if ($pr) {
-        & gh pr edit $pr.number --repo $Repo --title $Offer.Title --body-file $body | Out-Null
-        if ($LASTEXITCODE) { throw "could not update $($pr.url)" }
-        return $pr.url
-    }
+    if ($pr) { return $pr.url }
     $url = & gh pr create --repo $Repo --base main --head $branch --title $Offer.Title --body-file $body --assignee $Owner
     if ($LASTEXITCODE) { throw "could not open the pull request for $branch" }
     $url

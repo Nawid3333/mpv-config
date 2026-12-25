@@ -77,6 +77,18 @@ local function remove_package(dir)
 	end
 end
 
+---@param file string
+local function remove_subtitle(file)
+	os.remove(file)
+	-- a queued stream's subtitle folder: its mark goes with its last file
+	local dir = split(file)
+	for _, name in ipairs(dir and utils.readdir(dir, 'files') or {}) do
+		if name:match(MARKER) then
+			os.remove(dir .. '/' .. name)
+		end
+	end
+end
+
 --- Removes what the files loaded before left, except what the one playing now uses (a quality switch takes the
 --- subtitle files along, and the same package loaded again is its own).
 ---@param keep_folder string|nil
@@ -90,15 +102,8 @@ local function remove_all_but(keep_folder, keep_files)
 	end
 	for file in pairs(files) do
 		if not keep_files[file] then
-			os.remove(file)
+			remove_subtitle(file)
 			files[file] = nil
-			-- a queued stream's subtitle folder: its mark goes with its last file
-			local dir = split(file)
-			for _, name in ipairs(dir and utils.readdir(dir, 'files') or {}) do
-				if name:match(MARKER) then
-					os.remove(dir .. '/' .. name)
-				end
-			end
 		end
 	end
 	passes = passes + 1
@@ -159,6 +164,43 @@ mp.observe_property('playlist', 'native', function(_, list)
 	end
 end)
 
+-- Its subtitle files are no part of the playlist, only of its options: queue/main.lua names those of what waits.
+local waiting_files = {} -- [file] = true: private subtitle files of queued streams not loaded yet
+local leaving_files = {} -- [file] = true: out of the queue, removed in a moment
+
+---@return table<string, boolean>
+local function queued_files()
+	local now = {}
+	for _, item in ipairs((mp.get_property_native('user-data/queue') or {}).items or {}) do
+		-- a path list; FastStream's helper sends no path with a semicolon of its own
+		for file in (type(item.sub_files) == 'string' and item.sub_files or ''):gmatch('[^;]+') do
+			if private_subtitle(file) then
+				now[file] = true
+			end
+		end
+	end
+	return now
+end
+
+mp.observe_property('user-data/queue', 'native', function()
+	local now = queued_files()
+	for file in pairs(waiting_files) do
+		if not now[file] then
+			waiting_files[file], leaving_files[file] = nil, true
+			-- a moment later, as above; one that plays by then is the file's own
+			mp.add_timeout(LEFT_SECONDS, function()
+				leaving_files[file] = nil
+				if not queued_files()[file] and not files[file] then
+					remove_subtitle(file)
+				end
+			end)
+		end
+	end
+	for file in pairs(now) do
+		waiting_files[file] = true
+	end
+end)
+
 -- Nothing plays any more (the playlist ended, mpv idles) or mpv closes: all of it goes. Asked again, as the
 -- notification may come after the next load has started.
 mp.observe_property('idle-active', 'bool', function(_, idle)
@@ -169,6 +211,11 @@ end)
 mp.register_event('shutdown', function()
 	for dir in pairs(waiting) do
 		folders[dir] = true
+	end
+	for _, left in ipairs({ waiting_files, leaving_files }) do
+		for file in pairs(left) do
+			files[file] = true
+		end
 	end
 	remove_all_but(nil, {})
 end)

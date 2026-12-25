@@ -54,6 +54,13 @@ H.run(function()
 	if os.getenv('MPV_TEST_PHASE') == 'after-quit' then
 		H.eq('mpv closed on a private package: its files are gone', package_there('faststream-mpv-hls-p-tst102'), false)
 		H.eq('... and its subtitles', exists('faststream-mpv-subs-p-tst202/' .. SRT), false)
+		H.eq(
+			'one taken out of the queue just before: its subtitles are gone',
+			exists('faststream-mpv-subs-p-tst209/' .. SRT),
+			false
+		)
+		H.eq('one still queued then: its package is gone', package_there('faststream-mpv-hls-p-tst108'), false)
+		H.eq('... and its subtitles', exists('faststream-mpv-subs-p-tst208/' .. SRT), false)
 		return
 	end
 
@@ -112,10 +119,44 @@ H.run(function()
 	H.eq('... its files are gone', package_there('faststream-mpv-hls-p-tst105'), false)
 	H.eq('... and its subtitles', exists('faststream-mpv-subs-p-tst205/' .. SRT), false)
 
+	-- queued behind what plays and taken out again unplayed: its package and its subtitles go
+	local function queue_private(package, subtitle)
+		mp.commandv(
+			'script-message-to',
+			'queue',
+			'add-stream',
+			root .. package .. '/0.m3u8',
+			utils.format_json({ ['sub-files'] = root .. subtitle .. '/' .. SRT })
+		)
+		H.expect('a private stream is queued: ' .. package, function()
+			return (mp.get_property_native('user-data/queue') or {}).count
+		end, 1, nil, 5)
+	end
+	H.check('a local file plays', load('plain/clip.mkv'))
+	queue_private('faststream-mpv-hls-p-tst107', 'faststream-mpv-subs-p-tst207')
+	H.sleep(2.5)
+	H.eq('while it waits, its files stay', package_there('faststream-mpv-hls-p-tst107'), true)
+	H.eq('... and its subtitles', exists('faststream-mpv-subs-p-tst207/' .. SRT), true)
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('taken out unplayed: its package is gone', function()
+		return package_there('faststream-mpv-hls-p-tst107')
+	end, false, nil, 5)
+	H.expect('... and its subtitles', function()
+		return exists('faststream-mpv-subs-p-tst207/' .. SRT)
+	end, false, nil, 5)
+
 	-- mpv closes while a private package plays: phase after-quit looks
 	H.check(
 		'the last private package',
 		load('faststream-mpv-hls-p-tst102/0.m3u8', 'faststream-mpv-subs-p-tst202/' .. SRT)
 	)
 	H.eq('... its subtitle track', external_subtitles(), 1)
+	-- with one taken out of the queue a moment ago
+	queue_private('faststream-mpv-hls-p-tst109', 'faststream-mpv-subs-p-tst209')
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... cleared', function()
+		return (mp.get_property_native('user-data/queue') or {}).count
+	end, 0, nil, 5)
+	-- and with another still waiting in the queue
+	queue_private('faststream-mpv-hls-p-tst108', 'faststream-mpv-subs-p-tst208')
 end)

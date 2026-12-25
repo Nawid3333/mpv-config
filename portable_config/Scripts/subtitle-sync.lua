@@ -14,6 +14,8 @@ local opts = {
 	-- the second mpv that reads the audio: empty = the mpv.exe next to this one (a
 	-- test's stand-in otherwise)
 	analyser = '',
+	-- the longest one read of the sound may take: a server that trickles must not hold up every later one
+	analyser_seconds = 120,
 }
 local ffmpeg_exe = nil -- nil = not looked for yet, false = none
 local view -- seconds shown, set below
@@ -435,7 +437,13 @@ local function audio_source()
 	if not file then
 		return nil
 	end
-	return { file = file, aid = aid, channels = track['demux-channel-count'] or 2, key = file .. '|' .. tostring(aid) }
+	return {
+		file = file,
+		aid = aid,
+		channels = track['demux-channel-count'] or 2,
+		key = file .. '|' .. tostring(aid),
+		external = track.external and track['external-filename'] ~= nil,
+	}
 end
 
 local function reset_audio(key)
@@ -475,8 +483,12 @@ local function renormalize()
 	audio.low, audio.high = math.max(math.min(low, high - 24), -90), high
 end
 
+--- Takes the analyser's output in.
+---@param out string
+---@return integer n how many values it held
+---@return number last the time of the last one, in seconds
 local function add_bins(out)
-	local n = 0
+	local n, last = 0, -1
 	for pts, value in out:gmatch('pts_time:(%S+)%s+lavfi%.astats%.Overall%.RMS_level=(%S+)') do
 		local t, v = tonumber(pts), tonumber(value)
 		if t then
@@ -488,10 +500,10 @@ local function add_bins(out)
 				audio.count = audio.count + 1
 			end
 			audio.bins[bin] = v
-			n = n + 1
+			n, last = n + 1, math.max(last, t)
 		end
 	end
-	return n
+	return n, last
 end
 
 local function analyser_args(src, t0, t1)
@@ -540,6 +552,18 @@ local function analyser_args(src, t0, t1)
 	if mp.get_property_native('cookies') then
 		args[#args + 1] = '--cookies=yes'
 	end
+	-- the demuxer options the stream plays with: ffmpeg reads FastStream's playlist files only with them. The demuxer
+	-- itself is the video's: a sound file added beside it is told by what it holds.
+	local demuxer = mp.get_property('demuxer') or ''
+	if demuxer ~= '' and not src.external then
+		args[#args + 1] = '--demuxer=' .. demuxer
+	end
+	for _, name in ipairs({ 'demuxer-lavf-o', 'stream-lavf-o' }) do
+		for key, value in pairs(mp.get_property_native(name) or {}) do
+			-- one at a time: -append takes a value as it is, commas and brackets included
+			args[#args + 1] = '--' .. name .. '-append=' .. key .. '=' .. tostring(value)
+		end
+	end
 	args[#args + 1] = '--'
 	args[#args + 1] = src.file
 	return args
@@ -585,19 +609,35 @@ local function want_chunks()
 	end
 	local gen, i = audio.gen, best
 	audio.chunks[i] = 'pending'
-	audio.running = mp.command_native_async({
+	local limit
+	local running = mp.command_native_async({
 		name = 'subprocess',
 		args = analyser_args(src, i * CHUNK, (i + 1) * CHUNK + 0.1),
 		capture_stdout = true,
 		capture_stderr = true,
 	}, function(ok, res)
+		if limit then
+			limit:kill()
+		end
 		if gen ~= audio.gen then
 			return -- aborted, or the file/track changed meanwhile
 		end
 		audio.running = nil
-		if ok and res and add_bins(res.stdout or '') > 0 then
-			audio.chunks[i] = 'done'
+		local values, last = 0, -1
+		if ok and res then
+			values, last = add_bins(res.stdout or '')
+		end
+		if values > 0 then
 			renormalize()
+		end
+		-- Whole only when it came to its end: one that broke off keeps what it measured, and is read again when the
+		-- panel next opens. (Sound that ends before the picture breaks off too; its last part is short to read.)
+		local whole_until = math.min((i + 1) * CHUNK, duration or math.huge) - 1
+		if values > 0 and res.status == 0 and last >= whole_until then
+			audio.chunks[i] = 'done'
+		elseif values > 0 then
+			audio.chunks[i] = 'failed'
+			msg.verbose(string.format('audio analysis of %d-%d s ended at %.1f s', i * CHUNK, (i + 1) * CHUNK, last))
 		else
 			audio.chunks[i] = 'failed'
 			audio.failures = audio.failures + 1
@@ -609,8 +649,9 @@ local function want_chunks()
 					tostring(res and res.stderr)
 				)
 			)
-			if src.channels >= 5 and not audio.no_centre then
-				-- a layout without a centre channel: downmix instead, try again
+			if src.channels >= 5 and not audio.no_centre and audio.count == 0 then
+				-- nothing read yet, so perhaps a layout without a centre channel: downmix instead, try again. Once the
+				-- centre was read, a part that fails is a stream's hiccup, or sound that ends before the picture.
 				audio.no_centre = true
 				audio.chunks = {}
 			elseif audio.count == 0 and audio.failures >= 3 then
@@ -619,6 +660,12 @@ local function want_chunks()
 		end
 		audio.version = audio.version + 1
 		want_chunks()
+	end)
+	audio.running = running
+	limit = mp.add_timeout(opts.analyser_seconds, function()
+		if audio.running == running then
+			mp.abort_async_command(running) -- comes back above, as a failed read
+		end
 	end)
 end
 
@@ -1018,6 +1065,7 @@ local function publish()
 		first_cue = subs.cues[1] and subs.cues[1].s or nil,
 		audio = audio.error and 'error' or (audio.count > 0 and 'ready' or (audio_source() and 'reading' or 'none')),
 		bins = audio.count,
+		failures = audio.failures,
 		onsets = active and onsets() or {},
 		ffmpeg = ffmpeg_exe and true or false,
 	}

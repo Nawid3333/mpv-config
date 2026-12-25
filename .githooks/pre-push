@@ -59,7 +59,7 @@ check_commit() {
 		note 'the committer is not a public identity'
 	check_message "$(git log -1 --format=%B "$1")"
 	# a merge: what it adds to its first parent (the other side's commits are checked too)
-	names=$(git diff-tree -r -m --first-parent --root --no-commit-id --name-only --no-renames --diff-filter=AMT "$1")
+	names=$(git -c core.quotePath=false diff-tree -r -m --first-parent --root --no-commit-id --name-only --no-renames --diff-filter=AMT "$1")
 	lines=$(git diff-tree -p -m --first-parent --root --no-commit-id --no-color --no-ext-diff -U0 "$1" |
 		added_lines)
 	# the same without mpv's manual (privacy.sh)

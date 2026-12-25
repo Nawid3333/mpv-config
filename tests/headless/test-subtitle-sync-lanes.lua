@@ -16,7 +16,7 @@ local function block(start)
 end
 
 H.run(function()
-	local tmp = os.getenv('TEMP') or os.getenv('TMP') or '.'
+	local tmp = H.root:gsub('/', '\\') -- this run's own folder: two suites at once must not share the files
 	local srt = tmp .. '\\subsync-lanes.srt'
 	local f = assert(io.open(srt, 'w'))
 	f:write('1\n00:00:01,000 --> 00:00:15,000\na long sign\n\n')

@@ -703,7 +703,14 @@ function Invoke-StaticCheck {
         select   = @('show-properties', 'edit-input-conf')
     }
 
-    $refText = @($inputConf, $uoscConf) + @($ownScripts | ForEach-Object { Get-Content -Raw $_.FullName })
+    # Every Lua file of ours: the folders in Scripts/ (queue, track-save, shader-cache) and script-modules/ too. A list by
+    # hand left out what was added after it.
+    $ownLua = @($ownScripts) + @(Get-ChildItem (Join-Path $Cfg 'Scripts') -Directory | Where-Object Name -NE 'uosc' |
+            Get-ChildItem -Recurse -Filter *.lua -File) + @(Get-ChildItem (Join-Path $Cfg 'script-modules') -Filter *.lua -File)
+    $ownFolders = @($ownLua | ForEach-Object { Split-Path -Leaf (Split-Path -Parent $_.FullName) } | Sort-Object -Unique)
+    Test-Check $t "the guards read all of our Lua ($($ownLua.Count) files)" (
+        @('Scripts', 'queue', 'shader-cache', 'track-save', 'script-modules' | Where-Object { $_ -notin $ownFolders }).Count -eq 0) ($ownFolders -join ', ')
+    $refText = @($inputConf, $uoscConf) + @($ownLua | ForEach-Object { Get-Content -Raw $_.FullName })
     $refs = [System.Collections.Generic.HashSet[string]]::new()
     foreach ($text in $refText) {
         foreach ($m in [regex]::Matches($text, 'script-binding\s+(\w+)/([\w-]+)')) {
@@ -740,7 +747,6 @@ function Invoke-StaticCheck {
     # One design for all messages: our scripts send them to notify.lua, never
     # to mpv's own OSD text (comment lines are skipped). input.conf's s/d use
     # no-osd + speed_button/show-speed for the same reason.
-    $ownLua = @($ownScripts) + @(Get-ChildItem (Join-Path $Cfg 'Scripts/shader-cache') -Filter *.lua -File)
     $osdCalls = @()
     foreach ($f in $ownLua) {
         $i = 0
@@ -765,7 +771,7 @@ function Invoke-StaticCheck {
     $guardLeaves = @(@("item:find('^fs%-')", "fragment.value(path, 'fs-content=')") | Where-Object { $_ -match $fsSearch })
     Test-Check $t "the fragment guard sees every spelling of a search for a tag ($($guardSees.Count) of 6), and not an item's own check" (
         $guardSees.Count -eq 6 -and $guardLeaves.Count -eq 0) ($guardLeaves -join ', ')
-    $ownParsers = @(foreach ($f in $ownLua) {
+    $ownParsers = @(foreach ($f in $ownLua | Where-Object Name -NE 'faststream-fragment.lua') {
             Select-String -LiteralPath $f.FullName -SimpleMatch -Pattern ".. '&'):gmatch(" | ForEach-Object { "$($f.Name):$($_.LineNumber)" }
             Select-String -LiteralPath $f.FullName -Pattern $fsSearch | ForEach-Object { "$($f.Name):$($_.LineNumber)" }
         })
@@ -993,6 +999,13 @@ function Invoke-StaticCheck {
         'button:episode_prev', 'button:episode_next', 'button:autoplay') {
         Test-Check $t "uosc.conf: controls has $b" ($uoscConf -match "(?m)^controls=.*\b$([regex]::Escape($b))\b")
     }
+    # uosc keeps what a script pushes under any name: under one the bar does not have, the button never gets it
+    $pushed = @(Get-ChildItem (Join-Path $Cfg 'Scripts') -Recurse -Filter *.lua | Where-Object FullName -NotMatch '[\\/]uosc[\\/]' |
+            ForEach-Object { [regex]::Matches((Get-Content -Raw -LiteralPath $_.FullName), "'set-button', '(\w+)'") } |
+            ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+    $unknown = @($pushed | Where-Object { $uoscConf -notmatch "(?m)^controls=.*\bbutton:$_\b" })
+    Test-Check $t 'uosc.conf: controls has every button a script pushes by name' ($pushed -contains 'source' -and -not $unknown) (
+        "pushed: $($pushed -join ', '); not there: $($unknown -join ', ')")
     # the episode buttons and the gap after them wait for faststream-episodes.lua's flag: without
     # it uosc draws an unpushed managed button as a question mark, and the gap stays (2026-10-11)
     $episodeShown = '<user-data/faststream-episodes/shown>'
@@ -1578,6 +1591,28 @@ function Invoke-StaticCheck {
     # Its report() opens one issue per failure; a build whose commit mpv's own CI failed is
     # skipped without one: it opened "mpv update failed: <tag>" issues that asked nothing of
     # the owner (tests/lib/report-step.sh).
+    # auto-release.ps1, upstream-watch.ps1's pull requests and CI's docs-only rule (tests/lib/gh-standins.ps1)
+    if ($bash -and (Test-Path -LiteralPath $bash)) {
+        $standins = Join-Path $WorkDir 'gh-standins'
+        Remove-Item -LiteralPath $standins -Recurse -Force -ErrorAction SilentlyContinue
+        $null = New-Item -ItemType Directory -Force $standins
+        $out = @(& (Get-Process -Id $PID).Path -NoProfile -File (Join-Path $RepoRoot 'tests/lib/gh-standins.ps1') -Root $RepoRoot -Work $standins -Bash $bash 2>&1 | ForEach-Object { "$_" })
+        $cases = @($out | Where-Object { $_ -match '^(PASS|FAIL) ' })
+        foreach ($line in $cases) {
+            $name, $detail = $line.Substring(5) -split ' :: ', 2
+            Test-Check $t $name $line.StartsWith('PASS') "$detail"
+        }
+        Test-Check $t 'gh-standins.ps1 ran all of its 10 cases' ($cases.Count -eq 10) ($out -join ' | ')
+    }
+    else { Add-Result $t 'the workflow scripts against a stand-in for gh' 'SKIP' "no Git for Windows' bash" }
+    # shader-cache: a warm-up that ran out of time is tried again, not recorded as failed
+    $warmLua = Get-Content -Raw (Join-Path $Cfg 'Scripts/shader-cache/warmup.lua')
+    $failExits = [regex]::Match((Get-Content -Raw (Join-Path $Cfg 'Scripts/shader-cache/main.lua')), 'WARMUP_FAILURES = \{(.*?)\}').Groups[1].Value
+    $timeExit = [regex]::Match($warmLua, 'quit\(o\.check and 3 or (\d)\)').Groups[1].Value
+    Test-Check $t "shader-cache: the warm-up's time limit (exit $timeExit) is none of the recorded failures" (
+        $timeExit -and $failExits -and $failExits -notmatch "\[$timeExit\]") $failExits
+    Test-Check $t 'setup.ps1 takes a relative -InstallDir from the folder PowerShell is in' (
+        (Get-Content -Raw (Join-Path $RepoRoot 'installer/setup.ps1')) -notmatch 'GetFullPath\(\$InstallDir\)') ''
     $reportCheck = "mpv-auto-update.yml reports a suite failure once, and nothing for a build mpv's own CI failed"
     if ($bash -and (Test-Path -LiteralPath $bash)) {
         $out = @(& $bash (Join-Path $RepoRoot 'tests/lib/cancel-step.sh') (Join-Path $RepoRoot '.github/workflows/mpv-auto-update.yml') 2>&1)
@@ -1710,6 +1745,14 @@ function Invoke-StaticCheck {
         $null = Invoke-Git add notes.md
         $r = Invoke-Git commit -q -m 'word'
         Test-Check $t "commit guard: a word from the clone's .git/info/private-words is refused" ($r.Code -ne 0 -and $r.Out -match 'private-words') $r.Out
+        $null = Invoke-Git reset -q --hard
+        # git writes such a name as "M\303\274ller.txt" unless told not to
+        $umlautWord = "M$([char]0xFC)ller"
+        [IO.File]::WriteAllText($words, "$umlautWord`n")
+        Write-GuardFile "notes $umlautWord.md" 'nothing in it'
+        $null = Invoke-Git add -A
+        $r = Invoke-Git commit -q -m 'a file'
+        Test-Check $t '... one with an umlaut in a file name too' ($r.Code -ne 0 -and $r.Out -match 'private-words') $r.Out
         Remove-Item -LiteralPath $words
         $null = Invoke-Git reset -q --hard
 
@@ -1764,6 +1807,11 @@ function Invoke-StaticCheck {
             'a word one commit adds and the next removes' = {
                 Write-GuardFile 'notes.md' 'written by jane example'; Invoke-Git commit -q --no-verify -am 'notes'
                 Write-GuardFile 'notes.md' 'written'; Invoke-Git commit -q -am 'notes fixed'
+            }
+            'a private word with an umlaut in a file name' = {
+                [IO.File]::WriteAllText($words, "Jane Example`nM$([char]0xFC)ller`n")
+                Write-GuardFile "notes M$([char]0xFC)ller.md" 'nothing in it'
+                Invoke-Git add -A; Invoke-Git commit -q --no-verify -m 'a file'
             }
             'a real name as author'                       = { Invoke-Git -c 'user.name=Jane Doe' commit -q --no-verify --allow-empty -m 'work' }
             'a forced-in ignored file'                    = {
@@ -2172,8 +2220,9 @@ function Invoke-RegisterCheck([string]$t) {
 
         # the user's commands as Windows would read them now, then a second run
         & $set $merged 'io.mpv.file' 'open' $launcher
-        $r = & $run 'mpv-single-register.ps1' @('-MergedRoot', $merged, '-Quiet')
-        Test-Check $t '... run again, it keeps the commands it kept the first time' (
+        $r = & $run 'mpv-single-register.ps1' @('-MergedRoot', $merged)
+        Test-Check $t '... run again, it does not call the types unregistered' ($r.Out -notmatch 'not registered here') $r.Out
+        Test-Check $t '... and keeps the commands it kept the first time' (
             $r.Code -eq 0 -and (& $get $user 'io.mpv.file' 'open' 'mpv-single-was') -eq $userCommand -and
             (& $get $user 'io.mpv.mp3' 'play' 'mpv-single-was') -eq '') $r.Out
 
@@ -2334,6 +2383,30 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
     [IO.File]::WriteAllText((Join-Path $variants 'master.m3u8'), ("#EXTM3U`n" +
             "#EXT-X-STREAM-INF:BANDWIDTH=900000,RESOLUTION=640x360`nv360.m3u8`n" +
             "#EXT-X-STREAM-INF:BANDWIDTH=300000,RESOLUTION=320x180`nv180.m3u8`n"))
+    # faststream-hls.lua: masters ffmpeg cannot open as a whole. One variant's only segment is missing
+    # (gone.m3u8 names a file that is not there), which fails the whole open, and mpv's playlist parser
+    # then reads the master as a list of files; disguised.txt is the good master without an HLS name,
+    # which ffmpeg refuses before it reads it. There is no absent.m3u8: that variant ends in an error.
+    foreach ($gone in @('gone', 'gone2')) {
+        [IO.File]::WriteAllText((Join-Path $variants "$gone.m3u8"), ("#EXTM3U`n#EXT-X-VERSION:3`n#EXT-X-TARGETDURATION:20`n" +
+                "#EXT-X-MEDIA-SEQUENCE:0`n#EXT-X-PLAYLIST-TYPE:VOD`n#EXTINF:20.0,`n$gone.ts`n#EXT-X-ENDLIST`n"))
+    }
+    $inf = @{ v360 = 'BANDWIDTH=900000,RESOLUTION=640x360'; v180 = 'BANDWIDTH=300000,RESOLUTION=320x180'; gone = 'BANDWIDTH=100000,RESOLUTION=160x90'; gone2 = 'BANDWIDTH=90000,RESOLUTION=160x90'; absent = 'BANDWIDTH=80000,RESOLUTION=160x90' }
+    foreach ($broken in @(@{ Name = 'broken-last.m3u8'; Lines = 'v360', 'v180', 'gone' }, @{ Name = 'broken-first.m3u8'; Lines = 'gone', 'v360', 'v180' },
+            @{ Name = 'broken-all.m3u8'; Lines = 'gone', 'gone2' }, @{ Name = 'broken-most.m3u8'; Lines = 'absent', 'gone', 'v360' }, @{ Name = 'disguised.txt'; Lines = 'v360', 'v180' })) {
+        $text = "#EXTM3U`n"
+        foreach ($line in $broken.Lines) { $text += "#EXT-X-STREAM-INF:$($inf[$line])`n$line.m3u8`n" }
+        [IO.File]::WriteAllText((Join-Path $variants $broken.Name), $text)
+    }
+    # the same with the good one named without any suffix
+    Copy-Item (Join-Path $variants 'v360.m3u8') (Join-Path $variants 'plain')
+    [IO.File]::WriteAllText((Join-Path $variants 'broken-unnamed.m3u8'), ("#EXTM3U`n" +
+            "#EXT-X-STREAM-INF:$($inf.v360)`nplain`n#EXT-X-STREAM-INF:$($inf.gone)`ngone.m3u8`n"))
+    # one variant without an HLS name, one that does not load, a good one
+    [IO.File]::WriteAllText((Join-Path $variants 'broken-mixed.m3u8'), ("#EXTM3U`n" +
+            "#EXT-X-STREAM-INF:$($inf.gone)`nunnamed`n" +
+            "#EXT-X-STREAM-INF:$($inf.gone2)`ngone.m3u8`n" +
+            "#EXT-X-STREAM-INF:$($inf.v360)`nv360.m3u8`n"))
     $edl = "# mpv EDL v0`n"
     foreach ($v in @(@{ Id = 0; Title = '134 - 640x360 (360p60)'; File = 'v360.mkv' }, @{ Id = 1; Title = '160 - 320x180 (180p)'; File = 'v180.mkv' })) {
         $edl += "!new_stream`n!no_clip`n!track_meta,title=%$($v.Title.Length)%$($v.Title),program_id=$($v.Id)`n$($v.File)`n"
@@ -2398,7 +2471,10 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
             @('faststream-mpv-hls-p-tst102', 'https://cdn.test/pl/10?token=k#fs-content=anime&fs-private=1&fs-id=e5f60718293a4b5c'),
             @('faststream-mpv-hls-tst103', 'https://cdn.test/pl/11?token=k#fs-content=anime&fs-id=f60718293a4b5c6d'),
             @('faststream-mpv-hls-p-tst104', 'https://cdn.test/pl/12?token=k#fs-content=anime'),
-            @('faststream-mpv-hls-p-tst105', 'https://cdn.test/pl/13?token=k#fs-private=1'))) {
+            @('faststream-mpv-hls-p-tst105', 'https://cdn.test/pl/13?token=k#fs-private=1'),
+            @('faststream-mpv-hls-p-tst107', 'https://cdn.test/pl/15?token=k#fs-private=1'),
+            @('faststream-mpv-hls-p-tst108', 'https://cdn.test/pl/16?token=k#fs-private=1'),
+            @('faststream-mpv-hls-p-tst109', 'https://cdn.test/pl/17?token=k#fs-private=1'))) {
         $dir = Join-Path $privateFiles $p[0]
         $null = New-Item -ItemType Directory -Force $dir
         [IO.File]::WriteAllText((Join-Path $dir '0.m3u8'), $privateMedia)
@@ -2408,7 +2484,8 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
     $dir = Join-Path $privateFiles 'faststream-mpv-hls-p-tst106'
     $null = New-Item -ItemType Directory -Force $dir
     [IO.File]::WriteAllText((Join-Path $dir 'target.txt'), 'https://cdn.test/pl/14?token=k#fs-private=1')
-    foreach ($name in 'faststream-mpv-subs-p-tst201', 'faststream-mpv-subs-p-tst202', 'faststream-mpv-subs-tst203', 'faststream-mpv-subs-p-tst205', 'faststream-mpv-subs-p-tst206') {
+    foreach ($name in 'faststream-mpv-subs-p-tst201', 'faststream-mpv-subs-p-tst202', 'faststream-mpv-subs-tst203', 'faststream-mpv-subs-p-tst205', 'faststream-mpv-subs-p-tst206',
+        'faststream-mpv-subs-p-tst207', 'faststream-mpv-subs-p-tst208', 'faststream-mpv-subs-p-tst209') {
         $dir = Join-Path $privateFiles $name
         $null = New-Item -ItemType Directory -Force $dir
         [IO.File]::WriteAllText((Join-Path $dir '1 English.srt'), "1`n00:00:00,000 --> 00:10:00,000`nprivate words`n")
@@ -2505,6 +2582,22 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
             "--audio-file=$beeps", "--o=$tmp", '--ovc=libx264', '--ovcopts=preset=ultrafast,g=24', '--oac=flac') -TimeoutSeconds 300
         if ($r.ExitCode -ne 0 -or -not (Test-Path $tmp)) { throw "encoding $talk failed: $($r.StdErr)" }
         Move-Item -LiteralPath $tmp -Destination $talk -Force
+    }
+    # its phase surround: 5.1 sound of 25 s (the beeps on the centre channel, a steady tone on the rest) under 40 s of picture
+    $surround = Join-Path $m 'sync-surround/talk.mkv'
+    if (-not (Test-Path -LiteralPath $surround)) {
+        $sound = Join-Path $m 'sync-src/surround.flac'
+        New-Item -ItemType Directory -Force (Split-Path -Parent $surround) | Out-Null
+        $tone = '0.2*sin(2*PI*600*t)'
+        $r = Invoke-Mpv $Exe @('--no-config', '--really-quiet',
+            "av://lavfi:aevalsrc=exprs='$tone|$tone|0.5*sin(2*PI*1000*t)*between(mod(t\,4)\,2\,2.5)|0|$tone|$tone':c=5.1:s=48000:d=25",
+            "--o=$sound", '--oac=flac', '--audio-channels=5.1')
+        if (-not (Test-Path $sound)) { throw "encoding $sound failed: $($r.StdErr)" }
+        $tmp = Join-Path (Split-Path -Parent $surround) ('encoding-' + [guid]::NewGuid().ToString('N') + '.mkv')
+        $r = Invoke-Mpv $Exe @('--no-config', '--really-quiet', 'av://lavfi:testsrc2=size=320x180:rate=24:duration=40,format=yuv420p',
+            "--audio-file=$sound", "--o=$tmp", '--ovc=libx264', '--ovcopts=preset=ultrafast,g=24', '--oac=flac', '--audio-channels=5.1') -TimeoutSeconds 300
+        if ($r.ExitCode -ne 0 -or -not (Test-Path $tmp)) { throw "encoding $surround failed: $($r.StdErr)" }
+        Move-Item -LiteralPath $tmp -Destination $surround -Force
     }
     $talkSrt = Join-Path $m 'sync/talk.srt'
     if (-not (Test-Path -LiteralPath $talkSrt)) {
@@ -2754,6 +2847,11 @@ $ForgetWelcome = {
     Remove-Item -LiteralPath (Join-Path $root 'portable_config/welcome.json') -ErrorAction SilentlyContinue
 }
 
+# shader-cache: a busy PC can end the phase before with a warm-up recorded as failed, which the next must not find
+$ForgetFailedWarmup = {
+    Remove-Item -LiteralPath (Join-Path $root 'portable_config/cache/shader-warmup.failed') -ErrorAction SilentlyContinue
+}
+
 # subtitle-cleanup: between its two processes, uosc's download folder with two subtitles
 # 8 days old (one with an upper-case extension), one of now, an old file of another kind
 # and a folder; the second start must delete only the two
@@ -2822,6 +2920,12 @@ $HeadlessTests = @(
             # uosc started late: no scripts but the quality button's, uosc loaded after 2 s
             @{ Script = 'headless/test-faststream-quality.lua'; File = 'plain/clip.mkv'; Phase = 'late-uosc'; Args = @('--load-scripts=no', '--script=~~/Scripts/faststream-quality.lua', '--script-opts-append=faststream_quality-test_local=yes') })
     }
+    # test_local: its streams are local files under made-up names with the tags, which only the tests take
+    @{ Name = 'faststream-hls'; Phases = @(
+            @{ Script = 'headless/test-faststream-hls.lua'; File = 'plain/clip.mkv'; Args = @('--script-opts-append=faststream_hls-test_local=yes') }
+            # mpv's own behaviour, which the script undoes: test_local off, so the stream is none of FastStream's to it
+            @{ Script = 'headless/test-faststream-hls.lua'; File = 'plain/clip.mkv'; Phase = 'without'; Args = @('--script-opts-append=faststream_hls-test_local=no') })
+    }
     @{ Name = 'music-info'; Phases = @(@{ Script = 'headless/test-music-info.lua'; File = 'music-tagged/Nova Lane - Paper Lanterns.mp3' }) }
     @{ Name = 'keys'; Phases = @(@{ Script = 'headless/test-keys.lua'; File = 'long/long.mkv' }) }
     # keys: paused, on a stream read only ~6 s ahead; timeline: uosc's timeline needs an OSD surface
@@ -2859,7 +2963,10 @@ $HeadlessTests = @(
             Args = $RealOsd + @('--audio-file=av://lavfi:sine=frequency=440:duration=120')
         })
     }
-    @{ Name = 'source-info-idle'; Phases = @(@{ Script = 'headless/test-source-idle.lua'; File = $null }) }
+    @{ Name = 'source-info-idle'; Phases = @(
+            @{ Script = 'headless/test-source-idle.lua'; File = $null }
+            @{ Script = 'headless/test-source-idle.lua'; File = $null; Phase = 'late-uosc'; Args = @('--load-scripts=no', '--script=~~/Scripts/source-info.lua') })
+    }
     @{ Name = 'subtitles'; Phases = @(@{ Script = 'headless/test-subtitles.lua'; File = 'subs/movie.mkv' }) }
     @{ Name = 'subtitle-folder'; Phases = @(@{ Script = 'headless/test-subtitle-folder.lua'; File = 'subs-folder/movie.mkv' }) }
     @{ Name = 'subtitle-cleanup'; Phases = @(
@@ -2872,7 +2979,13 @@ $HeadlessTests = @(
             })
     }
     @{ Name = 'subtitle-sync'; Phases = @(@{ Script = 'headless/test-subtitle-sync.lua'; File = 'sync/talk.mkv' }) }
-    @{ Name = 'subtitle-sync-retry'; Phases = @(@{ Script = 'headless/test-subtitle-sync-retry.lua'; File = 'sync/talk.mkv' }) }
+    # partial, stalls: the first read ends half-way, or never; surround: 5.1 sound that ends before the picture
+    @{ Name = 'subtitle-sync-retry'; Phases = @(
+            @{ Script = 'headless/test-subtitle-sync-retry.lua'; File = 'sync/talk.mkv' }
+            @{ Script = 'headless/test-subtitle-sync-retry.lua'; File = 'sync/talk.mkv'; Phase = 'partial' }
+            @{ Script = 'headless/test-subtitle-sync-retry.lua'; File = 'sync/talk.mkv'; Phase = 'stalls' }
+            @{ Script = 'headless/test-subtitle-sync-retry.lua'; File = 'sync-surround/talk.mkv'; Phase = 'surround' })
+    }
     @{ Name = 'subtitle-sync-lanes'; Phases = @(@{ Script = 'headless/test-subtitle-sync-lanes.lua'; File = 'sync/talk.mkv' }) }
     @{ Name = 'menus'; Phases = @(@{ Script = 'headless/test-menus.lua'; File = 'plain/clip.mkv' }) }
     @{ Name = 'autoload'; Phases = @(@{ Script = 'headless/test-autoload.lua'; File = 'autoload/episode1.mkv' }) }
@@ -2942,7 +3055,9 @@ $HeadlessTests = @(
             @{ Script = 'headless/test-shader-cache-failed-before.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheHangs }
             @{ Script = 'headless/test-shader-cache-rebuild.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheOn }
             @{ Script = 'headless/test-shader-cache-idle.lua'; File = $null; Args = $ShaderCacheOn }
-            @{ Script = 'headless/test-shader-cache-twice.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheTwice })
+            @{ Script = 'headless/test-shader-cache-twice.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheTwice; After = $ForgetFailedWarmup }
+            # the rebuilds above left no stamp: stale again, and the warm-up waits 3 s
+            @{ Script = 'headless/test-shader-cache-meanwhile.lua'; File = 'plain/clip.mkv'; Args = $ShaderCacheHangs + @('--script-opts-append=shader_cache-start_delay=3') })
     }
 )
 
@@ -3128,10 +3243,16 @@ if ($RunGpu) {
             Write-Host '-- gpu-warm-cache' -ForegroundColor White
             $warmLog = Join-Path $WorkDir 'logs/gpu-warm-cache.log'
             $warm = & (Join-Path $RepoRoot 'installer/warm-shader-cache.ps1') -MpvExe $exe -CacheDir $cacheCopy -Check -Quiet -LogFile $warmLog
-            foreach ($line in $warm) {
-                if ("$line" -match '^RESULT (PASS|FAIL|INFO) (.*?)(?: :: (.*))?$') {
-                    Add-Result 'gpu-warm-cache' $Matches[2] $Matches[1] ($Matches[3] ?? '')
-                }
+            $warmCode = $LASTEXITCODE
+            $warmResults = @(foreach ($line in $warm) {
+                    if ("$line" -match '^RESULT (PASS|FAIL|INFO) (.*?)(?: :: (.*))?$') {
+                        Add-Result 'gpu-warm-cache' $Matches[2] $Matches[1] ($Matches[3] ?? '')
+                        $Matches[1]
+                    }
+                })
+            # a warm-up that ended before it said anything has not passed
+            if ('FAIL' -notin $warmResults -and ($warmCode -ne 0 -or -not $warmResults.Count)) {
+                Add-Result 'gpu-warm-cache' 'the warm-up came to its end' 'FAIL' "exit $warmCode, $($warmResults.Count) RESULT lines"
             }
             $null = Test-GpuLost 'gpu-warm-cache' '' $warmLog
         }
