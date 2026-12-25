@@ -431,6 +431,33 @@ H.run(function()
 	mp.set_property_native('user-data/faststream/connected', false)
 	H.eq('its file is known: it stays a choice', labels(), '1080p,480p')
 
+	-- no answer (ask_seconds=2 here): said while its video plays, not over the next one
+	local function not_switched()
+		for _, card in ipairs((mp.get_property_native('user-data/notify') or {}).cards or {}) do
+			if card.title == 'Quality not switched' then
+				return true
+			end
+		end
+		return false
+	end
+	mp.set_property_native('user-data/faststream/connected', true)
+	local unanswered = paged:gsub('fs%-id=t3', 'fs-id=t4'):gsub('ab12%-1%-1', 'ab12-1-2')
+	mapped[unanswered] = clip
+	for _, next_file in ipairs({ true, false }) do
+		H.check('a stream whose page will not answer loads', H.load(unanswered))
+		activate('pick:ab12-1-2')
+		if next_file then
+			H.check('another file loads meanwhile', H.load(paged))
+		end
+		H.sleep(2.5)
+		H.eq(
+			next_file and 'nothing is said over it' or 'with its video still there it is said',
+			not_switched(),
+			not next_file
+		)
+	end
+	mp.set_property_native('user-data/faststream/connected', false)
+
 	-- a label a web page wrote in another script: the badge is cut between whole UTF-8
 	-- characters (issue #96: a cut by bytes left half of one)
 	local wide = stem

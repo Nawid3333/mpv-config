@@ -2914,7 +2914,7 @@ $HeadlessTests = @(
     @{ Name = 'source-info'; Phases = @(@{ Script = 'headless/test-source-info.lua'; File = 'plain/clip.mkv'; Args = @('--script-opts-append=source_info-launch=no') }) }
     # test_local: its entries are local stems (no scheme), which only the tests take
     @{ Name = 'faststream-quality'; Phases = @(
-            @{ Script = 'headless/test-faststream-quality.lua'; File = 'plain/clip.mkv'; Args = @('--script-opts-append=faststream_quality-test_local=yes') }
+            @{ Script = 'headless/test-faststream-quality.lua'; File = 'plain/clip.mkv'; Args = @('--script-opts-append=faststream_quality-test_local=yes', '--script-opts-append=faststream_quality-ask_seconds=2') }
             # the stream's own qualities: HLS and EDL editions, video tracks (media's variants/)
             @{ Script = 'headless/test-faststream-quality.lua'; File = 'plain/clip.mkv'; Phase = 'variants' }
             # uosc started late: no scripts but the quality button's, uosc loaded after 2 s

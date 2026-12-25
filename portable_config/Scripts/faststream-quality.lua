@@ -674,6 +674,10 @@ end)
 -- The fragment comes with `path`, known before the file loads: the button is ready as
 -- soon as the address is.
 mp.observe_property('path', 'string', function(_, path)
+	-- what the page was asked for belongs to the file before: no "no answer" over this one
+	if asked and path ~= asked.path then
+		forget_asked()
+	end
 	if path then
 		state.path = path
 		recompute()
