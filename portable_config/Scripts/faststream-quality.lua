@@ -531,14 +531,14 @@ end
 --- Asks FastStream for the file of an entry only the page's player can switch to; the video plays on until it comes.
 ---@param entry table
 local function ask_page(entry)
+	local path = state.path
 	asked = {
 		pick = entry.pick,
-		path = state.path,
+		path = path,
 		timer = mp.add_timeout(opts.ask_seconds, function()
-			-- not over another file that plays by now
-			local here = asked.path == state.path
 			asked = nil
-			if here then
+			-- not over another file that plays by now
+			if path == state.path then
 				not_switched('no answer from the page')
 			end
 		end),
