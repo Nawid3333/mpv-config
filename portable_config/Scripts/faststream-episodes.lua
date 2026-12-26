@@ -101,6 +101,8 @@ local function read_helper()
 	local autoplay = truthy(mp.get_property_native('user-data/faststream/autoplay'))
 	if connected ~= state.connected or autoplay ~= state.autoplay or not delivered then
 		state.connected, state.autoplay = connected, autoplay
+		-- for faststream-quality.lua
+		mp.set_property_native('user-data/faststream-episodes/connected', connected)
 		update()
 	end
 end

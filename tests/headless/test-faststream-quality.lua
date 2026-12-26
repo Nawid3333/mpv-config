@@ -389,6 +389,116 @@ H.run(function()
 		loads_before
 	)
 
+	-- an entry only the page's player can switch to: a choice while FastStream hears what is asked here; it is asked,
+	-- and the file it answers with loads like any other entry's
+	local paged = stem
+		.. '_1080#fs-id=t3&fs-quality='
+		.. encode(utils.format_json({
+			{ label = '1080p', height = 1080, url = prefix .. stem .. '_1080' },
+			{ label = '480p', height = 480, pick = 'ab12-1-1' },
+		}))
+	mapped[paged] = clip
+	H.check('a stream with an entry of the page alone loads', H.load(paged))
+	H.eq('without FastStream it is no choice', mp.get_property_native('user-data/faststream-quality/list'), nil)
+	mp.set_property_native('user-data/faststream/connected', true)
+	H.expect('with FastStream it is one', labels, '1080p,480p', nil, 3)
+	local asked_for = nil
+	mp.register_script_message('faststream-quality-pick', function(pick)
+		asked_for = pick
+	end)
+	local function last_load()
+		return (mp.get_property_native('user-data/faststream-quality/last-load') or {}).url
+	end
+	local before_pick = last_load()
+	for _, refused in ipairs({ '', 'file:///C:/x.mp4' }) do
+		asked_for = nil
+		activate('pick:ab12-1-1')
+		H.expect('FastStream is asked for it', function()
+			return asked_for
+		end, 'ab12-1-1', nil, 3)
+		mp.commandv('script-message', 'faststream-quality-file', 'ab12-1-1', refused)
+		H.sleep(0.3)
+		H.eq(('an answer of "%s" loads nothing'):format(refused), last_load(), before_pick)
+	end
+	local paged_480 = stem .. '_480' .. paged:sub(#stem + #'_1080' + 1)
+	mapped[paged_480] = clip
+	activate('pick:ab12-1-1')
+	mp.commandv('script-message', 'faststream-quality-file', 'ab12-1-1', prefix .. stem .. '_480')
+	H.expect('its file loads, with the same fragment', last_load, prefix .. paged_480, nil, 3)
+	H.expect('it is the current one', function()
+		return mp.get_property_native('user-data/faststream-quality/current')
+	end, 2, nil, 8)
+	mp.set_property_native('user-data/faststream/connected', false)
+	H.sleep(0.3)
+	H.eq('its file is known: it stays a choice', labels(), '1080p,480p')
+
+	-- no answer (ask_seconds=2 here): said while its video plays, not over the next one
+	local function not_switched()
+		for _, card in ipairs((mp.get_property_native('user-data/notify') or {}).cards or {}) do
+			if card.title == 'Quality not switched' then
+				return true
+			end
+		end
+		return false
+	end
+	mp.set_property_native('user-data/faststream/connected', true)
+	local unanswered = paged:gsub('fs%-id=t3', 'fs-id=t4'):gsub('ab12%-1%-1', 'ab12-1-2')
+	mapped[unanswered] = clip
+	local function pick_unanswered()
+		asked_for = nil
+		activate('pick:ab12-1-2')
+		H.expect('FastStream is asked for that one', function()
+			return asked_for
+		end, 'ab12-1-2', nil, 3)
+	end
+	for _, next_file in ipairs({ true, false }) do
+		H.check('a stream whose page will not answer loads', H.load(unanswered))
+		pick_unanswered()
+		if next_file then
+			H.check('another file loads meanwhile', H.load(paged))
+		end
+		H.sleep(2.5)
+		H.eq(
+			next_file and 'nothing is said over it' or 'with its video still there it is said',
+			not_switched(),
+			not next_file
+		)
+	end
+
+	-- an answer after its video went loads nothing over the next one, and is known when that video comes back
+	pick_unanswered()
+	H.check('another file loads before the answer', H.load(paged))
+	local before_late = last_load()
+	mp.commandv('script-message', 'faststream-quality-file', 'ab12-1-2', prefix .. stem .. '_gone#t=1')
+	H.sleep(0.3)
+	H.eq('a late answer loads nothing', last_load(), before_late)
+	H.check('its video loads again', H.load(unanswered))
+	H.expect('its row has the file, without its fragment', function()
+		local row = (mp.get_property_native('user-data/faststream-quality/list') or {})[2]
+		return row and row.url
+	end, prefix .. stem .. '_gone', nil, 3)
+	-- it does not open (no such file): the page is asked again
+	activate(prefix .. stem .. '_gone')
+	H.expect('mpv tried it', last_load, prefix .. stem .. '_gone' .. unanswered:sub(#stem + #'_1080' + 1), nil, 3)
+	H.sleep(0.5)
+	H.check('the stream is opened again', H.load(unanswered))
+	pick_unanswered()
+	asked_for = nil
+	activate('pick:ab12-1-2')
+	H.sleep(0.3)
+	H.eq('picked again while the answer is out, nothing more is asked', asked_for, nil)
+	-- the same address opened anew is another viewing: an answer from before loads nothing over it
+	H.check('its video is opened anew before the answer', H.load(unanswered))
+	local before_reopened = last_load()
+	mp.commandv('script-message', 'faststream-quality-file', 'ab12-1-2', prefix .. stem .. '_reopened')
+	H.expect('its row has the file', function()
+		local row = (mp.get_property_native('user-data/faststream-quality/list') or {})[2]
+		return row and row.url
+	end, prefix .. stem .. '_reopened', nil, 3)
+	H.sleep(0.3)
+	H.eq('and it is not loaded', last_load(), before_reopened)
+	mp.set_property_native('user-data/faststream/connected', false)
+
 	-- a label a web page wrote in another script: the badge is cut between whole UTF-8
 	-- characters (issue #96: a cut by bytes left half of one)
 	local wide = stem
