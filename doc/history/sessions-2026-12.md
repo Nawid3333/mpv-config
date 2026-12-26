@@ -158,6 +158,9 @@ engineering log; `AGENTS.md` holds the current state and is read first).
 - Found on the way: without FastStream's setting (a window with local files only) the queue's countdown died with "bad
   argument #2 to 'tonumber'": `mp.get_property_native` returns the error text as a second value, which `tonumber` takes
   for a base. The queue stopped working at the end of the first video. The test had always set the setting.
+- CI lost a file in single-instance's switch-off case: a replace that came while the queue was adding two files. The
+  first was in and went with the old playlist, the second went into the new one, and the queue took the first for removed
+  by the user, as it put its items back only when all were gone. Forced in test-queue.lua with 40 files: 5 were lost.
 - The test with real Firefox and mpv missed a click on a new setup: the resolution banner above the three choices went
   while the press was on its way, and they moved up by 80 px. The banners that ask stand above all others now.
 - "Play in a new window" that starts nothing (mpv-single.exe gone or blocked) lost the file; it goes to the queue now.

@@ -382,6 +382,23 @@ H.run(function()
 		return mp.get_property('path')
 	end, C, nil, 5)
 
+	-- a replace while the queue is adding files: those that were in go back, those that come after are there already
+	H.load(A)
+	local many = {}
+	for i = 1, 40 do
+		many[i] = clip('gray', 200 + i)
+	end
+	mp.commandv('script-message-to', 'queue', 'add-files', unpack(many))
+	H.wait_until(function()
+		return (mp.get_property_number('playlist-count') or 0) >= 5
+	end, 5, 0.001)
+	mp.commandv('loadfile', B, 'replace')
+	H.info('replaced after ' .. count() .. ' of 40')
+	H.expect('a replace while files are being added: none is lost', count, 40, nil, 10)
+	H.expect('... in their order, behind what plays now', playlist, B .. ' | ' .. table.concat(many, ' | '), nil, 5)
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... cleared', count, 0)
+
 	-- A row's other button: the item plays in a window of its own. This test stands in for the two that open one:
 	-- single-instance.lua for files (queue-window_script), FastStream for streams (which has queue-window_seconds, 2 s).
 	local files, streams = {}, {}

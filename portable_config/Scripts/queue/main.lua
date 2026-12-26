@@ -289,7 +289,8 @@ local cancel_countdown, follow_end -- (below)
 local at_end = false -- what plays stands at its end (eof-reached), as last seen
 
 --- Follows mpv's playlist: an item that plays now leaves the queue, one the user removed (uosc's playlist) too, and a
---- replace of what plays (every entry gone, a new one current) is undone for the queue: its items go back behind it.
+--- replace of what plays (its entry gone, a new one current) is undone for the queue: its items go back behind it. One
+--- added while the replace came is there already; the others must not count as removed by the user.
 local function sync()
 	local list, current = playlist()
 	if #list == 0 then
@@ -305,14 +306,11 @@ local function sync()
 		ids[entry.id] = true
 	end
 	local current_id = current and list[current].id or nil
-	local missing = 0
+	local missing = false
 	for _, item in ipairs(items) do
-		if not (item.id and ids[item.id]) then
-			missing = missing + 1
-		end
+		missing = missing or not (item.id and ids[item.id])
 	end
-	local replaced = missing > 0
-		and missing == #items
+	local replaced = missing
 		and last_current ~= nil
 		and not ids[last_current]
 		and current_id ~= nil
