@@ -16,7 +16,7 @@ local DEFAULT_SECONDS = 15
 local MAX_SECONDS = 60
 local STATE = 'user-data/faststream/offer-state'
 
-local offer -- {id, seconds, timer, choices = {here = true, ...}}
+local offer -- {id, seconds, timer, switch, choices = {here = true, ...}}
 local banners -- (below) their clicks (banner-click.lua)
 local on_ended -- (below) what plays came to its end while the banners ask
 
@@ -38,6 +38,7 @@ local function close()
 		return
 	end
 	offer.timer:kill()
+	offer.switch:kill()
 	offer = nil
 	banners.stop()
 	mp.unobserve_property(on_ended)
@@ -49,11 +50,18 @@ end
 
 local function choose(choice)
 	local taken = offer
-	if not taken or not taken.choices[choice] then
+	if not taken or (choice ~= 'none' and not taken.choices[choice]) then
 		return
 	end
 	answer(taken.id, choice)
 	close()
+end
+
+-- left alone: into the queue where it is offered (the owner, 2026-11-25; its x in the panel takes it out again)
+local function left_alone()
+	if offer then
+		choose(offer.choices.queue and 'queue' or 'none')
+	end
 end
 
 ---@param value string|nil
@@ -81,10 +89,10 @@ local function on_offer(id, seconds, here_title, here_detail, window_title, wind
 	if not id or id == '' then
 		return
 	end
-	-- the switch off: nothing asked, the stream plays here; an offer still up gives way, as to a newer one
+	-- the switch off: nothing asked, the stream plays here; one the banners still ask about is left alone
 	if not ask.asking() then
 		if offer and offer.id ~= id then
-			answer(offer.id, 'none')
+			left_alone()
 		end
 		close()
 		answer(id, 'here')
@@ -101,6 +109,7 @@ local function on_offer(id, seconds, here_title, here_detail, window_title, wind
 	end
 	if old then
 		old.timer:kill()
+		old.switch:kill()
 		if old.id ~= id then
 			answer(old.id, 'none')
 			-- a click on its way was meant for the old one
@@ -108,13 +117,8 @@ local function on_offer(id, seconds, here_title, here_detail, window_title, wind
 		end
 	end
 	local current = { id = id, seconds = seconds_of(seconds), choices = choices }
-	-- left alone: into the queue where it is offered (the owner, 2026-11-25; its x in the panel takes it out again)
-	current.timer = mp.add_timeout(current.seconds, function()
-		if offer == current then
-			answer(current.id, current.choices.queue and 'queue' or 'none')
-			close()
-		end
-	end)
+	current.timer = mp.add_timeout(current.seconds, left_alone)
+	current.switch = ask.when_off(left_alone)
 	offer = current
 	local texts = {
 		here = { here_title, here_detail },

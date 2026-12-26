@@ -137,12 +137,51 @@ H.run(function()
 	H.sleep(2.5)
 	H.eq('while it waits, its files stay', package_there('faststream-mpv-hls-p-tst107'), true)
 	H.eq('... and its subtitles', exists('faststream-mpv-subs-p-tst207/' .. SRT), true)
-	mp.commandv('script-message-to', 'queue', 'clear')
-	H.expect('taken out unplayed: its package is gone', function()
+	-- FastStream opens it in a new window from the queue's list: until that is up, it may come back
+	mp.set_property_native('user-data/faststream/connected', true)
+	mp.set_property_native('user-data/faststream/opens-queued', true)
+	local token
+	mp.register_script_message('faststream-queue-window', function(given)
+		token = given
+	end)
+	H.sleep(0.3)
+	local function to_window()
+		token = nil
+		local item = mp.get_property_native('user-data/queue').items[1]
+		mp.commandv('script-message-to', 'queue', 'open-window', tostring(item.id))
+		H.expect('... told to open in a new window', function()
+			return token ~= nil
+		end, true)
+	end
+	local function waiting()
+		return (mp.get_property_native('user-data/queue') or {}).count
+	end
+	to_window()
+	H.sleep(3)
+	H.eq('... its files stay meanwhile', package_there('faststream-mpv-hls-p-tst107'), true)
+	H.eq('... and its subtitles', exists('faststream-mpv-subs-p-tst207/' .. SRT), true)
+	mp.commandv('script-message', 'faststream-queue-window-done', token, 'failed')
+	H.expect('... no window: it is back in the queue', waiting, 1)
+	H.sleep(2.5)
+	H.eq('... with its files', package_there('faststream-mpv-hls-p-tst107'), true)
+	H.eq('... and its subtitles', exists('faststream-mpv-subs-p-tst207/' .. SRT), true)
+	to_window()
+	mp.commandv('script-message', 'faststream-queue-window-done', token, 'ok')
+	H.expect('its window opened (with files of its own): its package here is gone', function()
 		return package_there('faststream-mpv-hls-p-tst107')
 	end, false, nil, 5)
 	H.expect('... and its subtitles', function()
 		return exists('faststream-mpv-subs-p-tst207/' .. SRT)
+	end, false, nil, 5)
+	H.eq('... and it is not in the queue', waiting(), 0)
+
+	queue_private('faststream-mpv-hls-p-tst110', 'faststream-mpv-subs-p-tst210')
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('taken out unplayed: its package is gone', function()
+		return package_there('faststream-mpv-hls-p-tst110')
+	end, false, nil, 5)
+	H.expect('... and its subtitles', function()
+		return exists('faststream-mpv-subs-p-tst210/' .. SRT)
 	end, false, nil, 5)
 
 	-- mpv closes while a private package plays: phase after-quit looks

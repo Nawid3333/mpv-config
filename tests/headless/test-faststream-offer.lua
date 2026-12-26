@@ -288,6 +288,45 @@ H.run(function()
 	cancel()
 	H.check('... and goes with a cancel', H.wait_until(gone, 3))
 
+	-- a video's own banner, up before the offer, goes while a click is on its way: the offer's stay where they are
+	local function box_of(id)
+		for _, card in ipairs(cards()) do
+			if card.id == id then
+				return card.box
+			end
+		end
+	end
+	mp.commandv('script-message-to', 'notify', 'show', 'video-info', '1280x720', 'H.264', '0')
+	H.check(
+		'another banner',
+		H.wait_until(function()
+			return box_of('video-info') ~= nil
+		end, 3)
+	)
+	offer('m1', '10')
+	H.check('... and an offer', H.wait_until(drawn, 5))
+	mp.commandv('script-message-to', 'notify', 'show', 'other', 'Another', 'later', '0')
+	H.check(
+		'... and one more',
+		H.wait_until(function()
+			return box_of('other') ~= nil
+		end, 3)
+	)
+	local first = banner('here').box
+	H.check(
+		'the offer stands above both, in its order',
+		first.y < banner('window').box.y
+			and banner('window').box.y < box_of('video-info').y
+			and box_of('video-info').y < box_of('other').y
+	)
+	mp.commandv('script-message-to', 'notify', 'hide', 'video-info')
+	H.expect('... and stays there when one goes', function()
+		return box_of('video-info') == nil and (banner('here').box or {}).y
+	end, first.y)
+	mp.commandv('script-message-to', 'notify', 'hide', 'other')
+	cancel()
+	H.check('... and goes with a cancel', H.wait_until(gone, 3))
+
 	-- Both scripts' banners at once: single-instance.lua offers a local file beneath FastStream's. A double click takes
 	-- FastStream's "Play here"; its banners go and single-instance's move up under the pointer, where the second press
 	-- lands. It takes nothing: banner-click.lua's guard after a click holds for every script's banners.
@@ -460,6 +499,28 @@ H.run(function()
 	-- switched on again with this window's button: settings.lua reads the file first, as the other window left it
 	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
 	H.expect('the button here switches it on again', function()
+		return H.setting('ask_where')
+	end, true)
+	-- ... and off while the banners ask: that one waits in the queue at once, as if left alone
+	answers = {}
+	mp.commandv(
+		'script-message',
+		'faststream-offer',
+		'q4',
+		'10',
+		'Play here',
+		'',
+		'Play in a new window',
+		'',
+		'Add to queue',
+		''
+	)
+	H.check('an offer with the queue', H.wait_until(drawn, 5))
+	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+	H.expect('the button switched off meanwhile: it is answered queue at once', heard, 'q4 queue', nil, 2)
+	H.check('... its banners go', H.wait_until(gone, 3))
+	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+	H.expect('... (switched on again)', function()
 		return H.setting('ask_where')
 	end, true)
 	answers = {}

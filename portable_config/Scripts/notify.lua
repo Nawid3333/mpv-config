@@ -470,7 +470,15 @@ local function show(id, title, detail, seconds, progress, side, icon)
 	local i = find(id)
 	local card = i and cards[i] or { id = id }
 	if not i then
-		cards[#cards + 1] = card
+		local at = #cards + 1
+		if COMPACT[id] then
+			-- the banners that ask stand first: one going above them would move them away under a click
+			at = 1
+			while cards[at] and COMPACT[cards[at].id] do
+				at = at + 1
+			end
+		end
+		table.insert(cards, at, card)
 	end
 	detail = detail or ''
 	if card.title ~= title or card.detail ~= detail then

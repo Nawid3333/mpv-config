@@ -129,16 +129,21 @@ mp.register_event('file-loaded', function()
 	end
 end)
 
---- The private packages the playlist names now.
----@param list table[]|nil
+--- The private packages the playlist names now, and those of queued streams whose new window is being opened.
 ---@return table<string, boolean>
-local function listed_packages(list)
+local function listed_packages()
 	local now = {}
-	for _, entry in ipairs(list or {}) do
-		local dir = package_folder(entry.filename)
+	local function add(path)
+		local dir = package_folder(path)
 		if dir then
 			now[dir] = true
 		end
+	end
+	for _, entry in ipairs(mp.get_property_native('playlist') or {}) do
+		add(entry.filename)
+	end
+	for _, item in ipairs((mp.get_property_native('user-data/queue') or {}).leaving or {}) do
+		add(item.path)
 	end
 	return now
 end
@@ -147,12 +152,12 @@ end
 -- goes. Not at once: a replace of what plays empties the playlist before queue/main.lua puts the queue back behind it.
 -- One that is loaded is the others' business above.
 local LEFT_SECONDS = 2
-mp.observe_property('playlist', 'native', function(_, list)
-	local now = listed_packages(list)
+local function follow_packages()
+	local now = listed_packages()
 	for dir in pairs(waiting) do
 		if not now[dir] and not folders[dir] then
 			mp.add_timeout(LEFT_SECONDS, function()
-				if not listed_packages(mp.get_property_native('playlist'))[dir] and not folders[dir] then
+				if not listed_packages()[dir] and not folders[dir] then
 					remove_package(dir)
 					waiting[dir] = nil
 				end
@@ -162,20 +167,25 @@ mp.observe_property('playlist', 'native', function(_, list)
 	for dir in pairs(now) do
 		waiting[dir] = true
 	end
-end)
+end
+mp.observe_property('playlist', 'native', follow_packages)
 
--- Its subtitle files are no part of the playlist, only of its options: queue/main.lua names those of what waits.
+-- Its subtitle files are no part of the playlist, only of its options: queue/main.lua names those of what waits, and
+-- of what its new window is being opened for (it comes back when that fails).
 local waiting_files = {} -- [file] = true: private subtitle files of queued streams not loaded yet
 local leaving_files = {} -- [file] = true: out of the queue, removed in a moment
 
 ---@return table<string, boolean>
 local function queued_files()
 	local now = {}
-	for _, item in ipairs((mp.get_property_native('user-data/queue') or {}).items or {}) do
-		-- a path list; FastStream's helper sends no path with a semicolon of its own
-		for file in (type(item.sub_files) == 'string' and item.sub_files or ''):gmatch('[^;]+') do
-			if private_subtitle(file) then
-				now[file] = true
+	local queue = mp.get_property_native('user-data/queue') or {}
+	for _, list in ipairs({ queue.items or {}, queue.leaving or {} }) do
+		for _, item in ipairs(list) do
+			-- a path list; FastStream's helper sends no path with a semicolon of its own
+			for file in (type(item.sub_files) == 'string' and item.sub_files or ''):gmatch('[^;]+') do
+				if private_subtitle(file) then
+					now[file] = true
+				end
 			end
 		end
 	end
@@ -183,6 +193,7 @@ local function queued_files()
 end
 
 mp.observe_property('user-data/queue', 'native', function()
+	follow_packages()
 	local now = queued_files()
 	for file in pairs(waiting_files) do
 		if not now[file] then

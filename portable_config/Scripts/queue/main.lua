@@ -5,7 +5,8 @@
 -- here, the next episode, a file dropped in) keeps the queue: it is put back behind the new entry. The panel bottom
 -- right (panel.lua) shows it. Only what was queued counts: autoload's folder files are no queue. Its card shows what
 -- comes next even without a queue: the playlist's next entry, when that is a local file (a folder's next episode, the
--- next song).
+-- next song). A click in its list plays a queued item in a window of its own: a file through single-instance.lua, a
+-- stream through FastStream, which sent it.
 
 local mp = require('mp')
 local utils = require('mp.utils')
@@ -15,6 +16,12 @@ local o = {
 	-- the countdown without FastStream's own setting (user-data/faststream/countdown): its default
 	countdown_seconds = 5,
 	max_items = 50,
+	-- how long the new window may take to open: past that the item goes back into the queue
+	window_seconds = 30,
+	-- seconds without a heartbeat of FastStream's helper before it counts as gone (faststream-episodes.lua)
+	heartbeat_stale = 90,
+	-- the script that opens a file's window; the tests name themselves
+	window_script = 'single_instance',
 }
 require('mp.options').read_options(o, 'queue')
 
@@ -24,6 +31,9 @@ local STATE = 'user-data/queue'
 local FASTSTREAM_STATE = 'user-data/faststream/queue'
 local COUNTDOWN_SETTING = 'user-data/faststream/countdown'
 local MAX_COUNTDOWN = 60
+-- FastStream follows this window, and its extension opens a queued stream in a new one
+local CONNECTED, OPENS_QUEUED = 'user-data/faststream/connected', 'user-data/faststream/opens-queued'
+local HEARTBEAT = 'user-data/faststream/heartbeat'
 
 ---@class QueueItem
 ---@field id integer|nil mpv's playlist entry id (nil while it is put back after a replace)
@@ -43,6 +53,10 @@ local stopped_at -- the playlist-pos whose end the user stopped the countdown at
 local panel -- (below) panel.lua's handle
 local last_added -- {id, at}: the panel marks it for a moment
 local shown_next -- what the card showed last as next: {id, path}
+local beat_at -- mp.get_time() of the helper's last heartbeat, nil until it sent one
+local leaving = {} -- [token] = {item, place, ahead, behind, timer}: their new windows are being opened
+local late = {} -- [token] = item: back in the queue, as their windows took too long
+local windows = 0 -- the last one's token
 
 local upcoming -- (below)
 
@@ -58,11 +72,18 @@ local function publish()
 			sub_files = item.options and item.options['sub-files'] or nil,
 		}
 	end
+	-- a private window's files stay while an item may still come back
+	local away = {}
+	for _, gone in pairs(leaving) do
+		away[#away + 1] =
+			{ path = gone.item.url, sub_files = gone.item.options and gone.item.options['sub-files'] or nil }
+	end
 	local up = upcoming()
 	shown_next = up and { id = up.id, path = up.path } or nil
 	mp.set_property_native(STATE, {
 		count = #items,
 		items = list,
+		leaving = away,
 		countdown = countdown and { seconds = countdown.total, left = countdown.left, id = countdown.item.id } or nil,
 		added = last_added and last_added.id or nil,
 		next = up and { id = up.id, title = up.title, detail = up.detail, queued = up.queued, path = up.path } or nil,
@@ -269,7 +290,8 @@ local cancel_countdown, follow_end -- (below)
 local at_end = false -- what plays stands at its end (eof-reached), as last seen
 
 --- Follows mpv's playlist: an item that plays now leaves the queue, one the user removed (uosc's playlist) too, and a
---- replace of what plays (every entry gone, a new one current) is undone for the queue: its items go back behind it.
+--- replace of what plays (its entry gone, a new one current) is undone for the queue: its items go back behind it. One
+--- added while the replace came is there already; the others must not count as removed by the user.
 local function sync()
 	local list, current = playlist()
 	if #list == 0 then
@@ -285,14 +307,11 @@ local function sync()
 		ids[entry.id] = true
 	end
 	local current_id = current and list[current].id or nil
-	local missing = 0
+	local missing = false
 	for _, item in ipairs(items) do
-		if not (item.id and ids[item.id]) then
-			missing = missing + 1
-		end
+		missing = missing or not (item.id and ids[item.id])
 	end
-	local replaced = missing > 0
-		and missing == #items
+	local replaced = missing
 		and last_current ~= nil
 		and not ids[last_current]
 		and current_id ~= nil
@@ -340,9 +359,10 @@ local function sync()
 end
 
 ---@param item QueueItem
+---@param place integer|nil one that goes back where it was, also into a full queue; else behind the others
 ---@return boolean
-local function add(item)
-	if #items >= o.max_items then
+local function add(item, place)
+	if not place and #items >= o.max_items then
 		mp.commandv('script-message-to', 'notify', 'show', 'queue', 'Queue full', o.max_items .. ' are waiting', '3')
 		return false
 	end
@@ -355,7 +375,8 @@ local function add(item)
 		end
 	end
 	local list, current = playlist()
-	local index = (current or #list) + #items -- 0-based: behind the current entry and the queue
+	local at = math.min(place or #items + 1, #items + 1)
+	local index = (current or #list) + at - 1 -- 0-based: behind the current entry and those before it in the queue
 	if not current and #list == 0 then
 		-- nothing loaded: it simply plays
 		loadfile(item, 'replace')
@@ -369,8 +390,10 @@ local function add(item)
 	if not insert(item, index) then
 		return false
 	end
-	items[#items + 1] = item
-	last_added = { id = item.id, at = item.added }
+	table.insert(items, at, item)
+	if not place then
+		last_added = { id = item.id, at = item.added }
+	end
 	last_ids[item.id] = true
 	pin()
 	update_keep_open()
@@ -445,10 +468,11 @@ local function play_now(id)
 end
 
 ---@param id integer
+---@return QueueItem|nil, integer|nil the item and the place it had
 local function remove(id)
 	local i, item = find(id)
 	if not item then
-		return
+		return nil, nil
 	end
 	table.remove(items, i)
 	local list = playlist()
@@ -459,7 +483,125 @@ local function remove(id)
 	update_keep_open()
 	publish()
 	follow_end()
+	return item, i
 end
+
+--- Whether an item can play in a window of its own: a file always, a stream while FastStream is there to send it. Read
+--- now: a helper that is gone tells no observer.
+---@param item QueueItem
+---@return boolean
+local function opens(item)
+	return item.kind == 'file'
+		or (
+			mp.get_property_native(CONNECTED) == true
+			and mp.get_property_native(OPENS_QUEUED) == true
+			and (beat_at == nil or mp.get_time() - beat_at <= o.heartbeat_stale)
+		)
+end
+
+--- Back where it was: behind the last one still there that came before it, else before the first one that came after
+--- it, else at its old place.
+---@param item QueueItem
+---@param place integer
+---@param ahead table<QueueItem, boolean>
+---@param behind table<QueueItem, boolean>
+local function put_back(item, place, ahead, behind)
+	local after, before
+	for i, other in ipairs(items) do
+		after = ahead[other] and i + 1 or after
+		before = before or (behind[other] and i)
+	end
+	place = after or before or place
+	item.id = nil
+	add(item, place)
+	mp.commandv('script-message-to', 'notify', 'show', 'queue', 'The new window did not open', item.title, '6')
+end
+
+--- The answer of FastStream (a stream) or single-instance.lua (a file).
+---@param token string|nil
+---@param result string|nil "ok": its new window opens
+local function window_done(token, result)
+	local gone = token and leaving[token]
+	if not token or not gone then
+		-- its window opened after all: here it would play once more
+		local item = token and result == 'ok' and late[token]
+		if token and item then
+			late[token] = nil
+			if item.id and find(item.id) then
+				remove(item.id)
+			end
+			-- told once more meanwhile: whatever comes of that, it does not come back
+			for other, again in pairs(leaving) do
+				if again.item == item then
+					again.timer:kill()
+					leaving[other] = nil
+				end
+			end
+			publish()
+		end
+		return
+	end
+	leaving[token] = nil
+	gone.timer:kill()
+	if result ~= 'ok' then
+		put_back(gone.item, gone.place, gone.ahead, gone.behind)
+	end
+	publish()
+end
+
+--- Plays a queued item in a new window. It leaves the queue at once: a countdown would start it here too.
+---@param id integer
+local function open_window(id)
+	local _, wanted = find(id)
+	local list, current = playlist()
+	if not wanted or not opens(wanted) or (current and list[current].id == wanted.id) then
+		return
+	end
+	local item, place = remove(id)
+	if not item or not place then
+		return
+	end
+	windows = windows + 1
+	local token = tostring(windows)
+	local ahead, behind = {}, {}
+	for i, other in ipairs(items) do
+		(i < place and ahead or behind)[other] = true
+	end
+	-- the others on their way have their place too: either may come back first, or not at all
+	local function join(set, more)
+		for other in pairs(more) do
+			set[other] = true
+		end
+	end
+	for _, gone in pairs(leaving) do
+		if gone.behind[item] then
+			ahead[gone.item] = true
+			join(gone.behind, behind)
+		elseif gone.ahead[item] then
+			behind[gone.item] = true
+			join(gone.ahead, ahead)
+		end
+	end
+	leaving[token] = {
+		item = item,
+		place = place,
+		ahead = ahead,
+		behind = behind,
+		timer = mp.add_timeout(o.window_seconds, function()
+			late[token] = item
+			window_done(token, 'failed')
+		end),
+	}
+	publish()
+	if item.kind == 'stream' then
+		-- a broadcast: FastStream's helper hears it as a client-message
+		mp.commandv('script-message', 'faststream-queue-window', token, item.url)
+	elseif not mp.commandv('script-message-to', o.window_script, 'new-window', item.url, token) then
+		window_done(token, 'failed')
+	end
+end
+
+mp.register_script_message('faststream-queue-window-done', window_done)
 
 local function clear()
 	local gone = items
@@ -515,13 +657,15 @@ mp.register_script_message('play-next', function()
 end)
 mp.register_script_message('play', play_now)
 mp.register_script_message('remove', remove)
+mp.register_script_message('open-window', open_window)
 mp.register_script_message('clear', clear)
 mp.register_script_message('move', move)
 
 --- The countdown's seconds: FastStream's autoplay setting while its helper follows this window, else the default.
 ---@return integer
 local function countdown_seconds()
-	local seconds = tonumber(mp.get_property_native(COUNTDOWN_SETTING))
+	-- (one value: a property not there comes with an error text, which tonumber takes for a base)
+	local seconds = tonumber((mp.get_property_native(COUNTDOWN_SETTING)))
 	if not seconds or seconds ~= seconds or seconds < 0 then
 		seconds = o.countdown_seconds
 	end
@@ -664,9 +808,20 @@ end)
 panel = dofile(mp.get_script_directory() .. '/panel.lua')({
 	play = play_now,
 	remove = remove,
+	opens = opens,
+	window = open_window,
 	clear = clear,
 	move = move,
 	next = play_upcoming,
 })
+
+-- a row's button comes and goes with FastStream
+mp.observe_property(CONNECTED, 'native', publish)
+mp.observe_property(OPENS_QUEUED, 'native', publish)
+mp.observe_property(HEARTBEAT, 'native', function(_, value)
+	if value ~= nil then
+		beat_at = mp.get_time()
+	end
+end)
 
 publish()

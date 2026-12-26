@@ -160,10 +160,10 @@ no size and mpv ends the file; a static check refuses `--window-minimized`); fil
 | `welcome.lua` | first-start banner, F1 tour |
 | `stream-buffer.lua` | per-file buffering of streams the FastStream way (RAM budget, then disk) |
 | `stream-resume.lua` | resume FastStream streams by `fs-id` (`~~state/stream-resume.json`, 7 days) |
-| `faststream-private.lua` | removes a private window's temp files (helper 29+: `faststream-mpv-hls-p-*`, `faststream-mpv-subs-p-*`) once mpv moved on from the stream, idles or closes; a queued one's (helper 33 marks it `queued-<pid>`) once it left the playlist unplayed |
+| `faststream-private.lua` | removes a private window's temp files (helper 29+: `faststream-mpv-hls-p-*`, `faststream-mpv-subs-p-*`) once mpv moved on from the stream, idles or closes; a queued one's (helper 33 marks it `queued-<pid>`) once it left the playlist unplayed and no new window is being opened for it |
 | `faststream-episodes.lua` | previous/next episode and autoplay buttons while the helper follows the window; the media key Next (`next`): the queue's first, else the playlist's next, else the next episode only with autoplay on |
-| `faststream-offer.lua` | FastStream's offer while a window plays: banners "Play here" / "Add to queue" (when the offer brings its texts and `queue/` runs) / "Play in a new window", smaller than other banners (`faststream-offer`, `faststream-offer-cancel`), the click answered as `faststream-choice` (no click: queue where its banner shows, else none); loads and pauses nothing (the extension loads); marker `user-data/faststream/offer`; the ask-where button off: answered here at once, no banner |
-| `queue/` | what waits behind what plays (`main.lua`): FastStream's "Add to queue" (`add-stream`) and Explorer's (`add-files`), right behind the current entry, put back after a `loadfile replace`; a countdown before each (FastStream's autoplay seconds; Space stops it); the "Up next" card bottom right under the volume slider (`panel.lua`: the queue's first item, else the playlist's next local file; with the UI, in the last 5 s, a peek when something is queued; a frame or cover from a hidden mpv, `picture.lua`; a song's card in music-info's panel; the list on hover: click plays, x removes, Clear, drag reorders); `user-data/queue`, `user-data/faststream/queue` |
+| `faststream-offer.lua` | FastStream's offer while a window plays: banners "Play here" / "Add to queue" (when the offer brings its texts and `queue/` runs) / "Play in a new window", smaller than other banners (`faststream-offer`, `faststream-offer-cancel`), the click answered as `faststream-choice` (no click: queue where its banner shows, else none); loads and pauses nothing (the extension loads); marker `user-data/faststream/offer`; the ask-where button off: answered here at once, no banner, and one still up as if left alone |
+| `queue/` | what waits behind what plays (`main.lua`): FastStream's "Add to queue" (`add-stream`) and Explorer's (`add-files`), right behind the current entry, put back after a `loadfile replace`; a countdown before each (FastStream's autoplay seconds; Space stops it); the "Up next" card bottom right under the volume slider (`panel.lua`: the queue's first item, else the playlist's next local file; with the UI, in the last 5 s, a peek when something is queued; a frame or cover from a hidden mpv, `picture.lua`; a song's card in music-info's panel; the list on hover: click plays, `open_in_new` plays it in a new window, x removes, Clear, drag reorders); `user-data/queue`, `user-data/faststream/queue` |
 | `faststream-hls.lua` | a FastStream stream mpv read as a playlist (ffmpeg could not open its HLS master as a whole; end-file `redirect`, one entry per variant) is put back as one stream under the address sent: the stream again, else its first variant that opens; `user-data/faststream-hls` |
 | `faststream-quality.lua` | the one Quality button and menu (uosc's own `stream-quality` is not in the bar): the page's files (`fs-quality=` fragment item, FastStream host 12+; loadfile from the same second, http(s) only; an entry with a `pick` and no url is asked of FastStream, whose page switches to it), else the stream's own variants - mpv makes an HLS master's and YouTube's (ytdl_hook `all_formats`) editions, switched in place as a file-local `edition` (uosc's Editions button hides meanwhile), DASH's tracks (file-local `vid`); one row per height |
 | `source-info.lua` | the source button: stream URL, original URL, site page; copy/open |
@@ -174,7 +174,7 @@ no size and mpv ends the file; a static check refuses `--window-minimized`); fil
 | `subtitle-toggle.lua`, `title-bar.lua` | `c` smart subtitles; black Windows title bar (DWM) |
 | `subtitle-cleanup.lua` | at each start, deletes the subtitles uosc downloaded for a stream (`~~/subtitles`, which mpv never loads again) once they are older than a week |
 | `track-save/` | the track menus' download icon: one track of what plays, copied as it is to `Downloads\<name>.<video\|audio\|subs>[.<lang>].<ext>` (Matroska; subtitles SRT/ASS/VTT/SUP) for the menus' Load into another video; a stream's playing track from mpv's own buffer once that holds the whole file (`dump-cache`, then ffmpeg takes the track; it waits for mpv's download meanwhile), else ffmpeg.exe `-map 0:<ff-index> -c copy`, else (an mpv-only source, ffmpeg failing, none) a hidden mpv's `--stream-record` for audio and video; one at a time, a queue, a banner with progress (click: stop; "Saved": Explorer) |
-| `single-instance.lua` | takes mpv-single.exe's hand-off (`open replace\|append`); while a file plays, a replace waits: banners "Play here" / "Add to queue" (with `queue/`) / "Play in a new window" (15 s; a new mpv that plays in front: launcher `--new-window`; no click = into the queue where its banner shows, else nothing); the ask-where button off: the replace at once |
+| `single-instance.lua` | takes mpv-single.exe's hand-off (`open replace\|append`); while a file plays or loads, each replace gets banners in its turn: "Play here" / "Add to queue" (with `queue/`) / "Play in a new window" (15 s; a new mpv that plays in front: launcher `--new-window`; no click = into the queue where its banner shows, else nothing); the ask-where button off: the replace at once; `new-window` for the queue's list |
 | `uosc/`, `thumbfast.lua`, `autoload.lua` | vendored (uosc 5.13.0, current) |
 
 **uosc local changes**, marked `Local change` in its code, re-applied after every uosc
@@ -215,7 +215,9 @@ takes them down, and the answer is the broadcast `faststream-choice <id> here|qu
 The queue (`Scripts/queue/`, helper 33+): `user-data/faststream/queue` = {count} says it runs and how many wait (the
 extension offers "Add to queue" only then); a `queue` answer comes back as `script-message-to queue add-stream
 <target> <options JSON>` from the helper; `user-data/faststream/countdown` is the extension's autoplay seconds, which
-the queue counts down too. While anything is queued the extension starts no autoplay countdown: the queue's last item's
+the queue counts down too. "Play in a new window" on a queued stream's row (only while `connected` and
+`user-data/faststream/opens-queued`): the broadcast `faststream-queue-window <token> <url>`, answered by the extension with
+`script-message faststream-queue-window-done <token> ok|failed`. While anything is queued the extension starts no autoplay countdown: the queue's last item's
 end goes on with its tab's next episode (the owner, 2026-11-25).
 mpv tells no observer when a user-data key is deleted. FastStream sends a YouTube video
 as its watch-page URL (`https://www.youtube.com/watch?v=<id>` plus the tags), like a link
@@ -278,6 +280,9 @@ render thread); preloading chains at startup was rejected as a visible race.
 - **An offer left alone goes to the queue** (the owner, 2026-11-25), FastStream's and Explorer's
   alike, wherever the "Add to queue" banner shows: what comes while he watches waits behind it,
   and its x in the Up next panel takes an accidental one out. Without the queue: nothing, as before.
+- **Every video is asked about, one after another** (the owner, 2026-12-26), FastStream's and Explorer's alike:
+  what comes while the banners ask, or while the video before it still loads, waits its turn and gets banners and
+  15 seconds of its own. Nothing is replaced or dropped unasked while the switch is on; files opened together stay one.
 - **The banners can be switched off** (the owner, 2026-12-08): the route button in the bar; off, a
   file or stream that comes while one plays replaces it at once, in the window it would have been
   offered in (Explorer's files still never take a stream's window). One switch per PC, read at each use.

@@ -2099,12 +2099,21 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
         & $players | Stop-Process -Force -ErrorAction SilentlyContinue
         & $waitFor { @(& $players).Count -eq 0 }
         & $open 'f'
+        # past TogetherMs: opened after the first, not with it, while its mpv starts
+        Start-Sleep -Milliseconds 1100
+        & $open 'b'
         & $launchersDone
         & $waitFor { @(& $players).Count -eq 1 }
         $count = @(& $players).Count
         $streamPath = & $ask $streamPipe 'path'
         Test-Check $t 'with only a stream playing, a local file gets its own mpv' (
             $count -eq 1 -and $streamPath -like 'av://*') "$count mpv players, the stream mpv plays $streamPath"
+        $main = if ($count -eq 1) { & $pipeOf @(& $players)[0].Id }
+        if ($main) { & $waitFor { (& $offerFiles $main) -like '*b.mkv' } 10000 }
+        $file = if ($main) { & $ask $main 'filename' }
+        $offered = if ($main) { & $offerFiles $main }
+        Test-Check $t '... and a file opened while that mpv starts is asked about there' (
+            $file -eq 'f.mkv' -and $offered -like '*b.mkv') "playing $file; offered: '$offered'"
 
         # FastStream's helper wrote the stream to files (<temp>\faststream-mpv-hls-*\0.m3u8): mpv plays a local
         # path, and it is a stream all the same - the only other mpv on a launcher pipe, it does not get the file
@@ -2474,7 +2483,8 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
             @('faststream-mpv-hls-p-tst105', 'https://cdn.test/pl/13?token=k#fs-private=1'),
             @('faststream-mpv-hls-p-tst107', 'https://cdn.test/pl/15?token=k#fs-private=1'),
             @('faststream-mpv-hls-p-tst108', 'https://cdn.test/pl/16?token=k#fs-private=1'),
-            @('faststream-mpv-hls-p-tst109', 'https://cdn.test/pl/17?token=k#fs-private=1'))) {
+            @('faststream-mpv-hls-p-tst109', 'https://cdn.test/pl/17?token=k#fs-private=1'),
+            @('faststream-mpv-hls-p-tst110', 'https://cdn.test/pl/18?token=k#fs-private=1'))) {
         $dir = Join-Path $privateFiles $p[0]
         $null = New-Item -ItemType Directory -Force $dir
         [IO.File]::WriteAllText((Join-Path $dir '0.m3u8'), $privateMedia)
@@ -2485,7 +2495,7 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
     $null = New-Item -ItemType Directory -Force $dir
     [IO.File]::WriteAllText((Join-Path $dir 'target.txt'), 'https://cdn.test/pl/14?token=k#fs-private=1')
     foreach ($name in 'faststream-mpv-subs-p-tst201', 'faststream-mpv-subs-p-tst202', 'faststream-mpv-subs-tst203', 'faststream-mpv-subs-p-tst205', 'faststream-mpv-subs-p-tst206',
-        'faststream-mpv-subs-p-tst207', 'faststream-mpv-subs-p-tst208', 'faststream-mpv-subs-p-tst209') {
+        'faststream-mpv-subs-p-tst207', 'faststream-mpv-subs-p-tst208', 'faststream-mpv-subs-p-tst209', 'faststream-mpv-subs-p-tst210') {
         $dir = Join-Path $privateFiles $name
         $null = New-Item -ItemType Directory -Force $dir
         [IO.File]::WriteAllText((Join-Path $dir '1 English.srt'), "1`n00:00:00,000 --> 00:10:00,000`nprivate words`n")
@@ -2902,7 +2912,10 @@ $HeadlessTests = @(
     # FastStream's offer on the same surface; a long clip plays on under the banners
     @{ Name = 'faststream-offer'; Phases = @(@{ Script = 'headless/test-faststream-offer.lua'; File = 'long/long.mkv'; Args = $RealOsd + @('--vf=fps=2') }) }
     # the queue behind what plays and its panel bottom right, on the same surface (the panel's boxes are the targets)
-    @{ Name = 'queue'; Phases = @(@{ Script = 'headless/test-queue.lua'; File = $RealOsdClip; Args = $RealOsd + @('--vf=fps=2') }) }
+    @{ Name = 'queue'; Phases = @(@{ Script = 'headless/test-queue.lua'; File = $RealOsdClip
+            Args = $RealOsd + @('--vf=fps=2', '--script-opts-append=queue-window_seconds=2', '--script-opts-append=queue-heartbeat_stale=1', '--script-opts-append=queue-window_script=test_queue')
+        })
+    }
     # the Up next card for the playlist's next local file: its picture comes from a hidden mpv (queue/picture.lua)
     @{ Name = 'up-next'; Phases = @(@{ Script = 'headless/test-up-next.lua'; File = 'autoload/episode1.mkv'; Args = $RealOsd + @('--vf=fps=2') }) }
     # picture: uosc's bar on a real OSD surface over a clip of one colour, read by pixels
@@ -3099,6 +3112,8 @@ $ShardSeconds = @{
     'settings' = 7.8
     'shader-cache' = 44.5
     'sharpness-memory' = 1.4
+    # not measured on CI: its time here, mostly waits
+    'queue' = 30
     'single-instance' = 8.1
     'source-info-idle' = 1.4
     'source-info' = 2.0

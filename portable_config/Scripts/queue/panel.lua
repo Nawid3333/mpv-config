@@ -2,9 +2,9 @@
 -- next" - the queue's first item, else the playlist's next local file - with its picture (a video's frame, a song's
 -- cover: picture.lua; a stream the queue icon), while uosc's bar shows, in a file's last seconds, alone for a moment
 -- after something was queued and during the countdown. A song's card sits in music-info.lua's panel instead, while
--- that shows. The whole queue while the pointer is on the card: a click on a row plays it now, its x removes it, a
--- drag moves it, Clear empties the queue; a click on a local file's card plays it now. Drawn like notify.lua's
--- banners; real pixels, uosc's interface scale.
+-- that shows. The whole queue while the pointer is on the card: a click on a row plays it now, its buttons play it in a
+-- new window and remove it, a drag moves it, Clear empties the queue; a click on a local file's card plays it now.
+-- Drawn like notify.lua's banners; real pixels, uosc's interface scale.
 
 local mp = require('mp')
 local assdraw = require('mp.assdraw')
@@ -25,6 +25,7 @@ local PEEK_SECONDS = 4 -- after something was queued
 local END_SECONDS = 5 -- the last seconds of a file show what comes next (the owner, 2026-11-25)
 local LEAVE_SECONDS = 0.4 -- the list stays that long after the pointer left it
 local DRAG_PX = 6 -- a press that moves further is a drag, not a click
+local DOUBLE_SECONDS = 0.5 -- a double click on a row's window button opens one window: the row after it moves there
 
 local BOX, EDGE, EDGE_ALPHA = '000000', 'FFFFFF', 'E6'
 local TITLE_COLOR, DETAIL_COLOR, ACCENT = 'FFFFFF', 'B4B4B4', 'FFC24C'
@@ -65,6 +66,7 @@ return function(actions)
 	local box -- the panel's or card's rectangle
 	local keeping_ui = false
 	local section_on = false
+	local window_until = 0 -- until then no press counts: a window button was clicked
 
 	local function px(v)
 		return math.floor(v * scale * size + 0.5)
@@ -308,7 +310,7 @@ return function(actions)
 		end
 	end
 
-	--- The whole list: a header with Clear, a row per item (number, title, site), the hovered row's x.
+	--- The whole list: a header with Clear, a row per item (number, title, site), the hovered row's buttons.
 	local function draw_list(f, fade, events)
 		local w = math.min(px(LIST_W), f.right - px(GAP))
 		local pad, row_h, head_h = px(4.5), px(ROW_H), px(HEAD_H)
@@ -385,7 +387,23 @@ return function(actions)
 						text(nx, ry + row_h / 2, fs(9.5), is_new and ACCENT or DETAIL_COLOR, tostring(i), fade, nil, 5)
 				end
 				local xw = px(25)
-				local right_edge = f.right - pad - px(5) - (hovered and xw + px(4) or 0)
+				local right_edge = f.right - pad - px(5)
+				-- from the right
+				local buttons = {}
+				if hovered then
+					buttons[1] = { what = 'remove', icon = 'close', says = 'Remove from the queue' }
+					if actions.opens(item) then
+						buttons[2] = { what = 'window', icon = 'open_in_new', says = 'Play in a new window' }
+					end
+				end
+				local says
+				for _, button in ipairs(buttons) do
+					button.x, button.y = right_edge - xw, ry + (row_h - xw) / 2
+					right_edge = button.x - px(4)
+					if pointer.x >= button.x and pointer.x < button.x + xw then
+						says = pointer.y >= button.y and pointer.y < button.y + xw and button.says or says
+					end
+				end
 				local cut = clip(tx, ry, right_edge, ry + row_h)
 				events[#events + 1] = text(tx, ry + px(5), fs(TITLE), TITLE_COLOR, item.title, fade, cut)
 				local detail = item.detail
@@ -394,16 +412,23 @@ return function(actions)
 				elseif i == 1 and not countdown then
 					detail = 'next' .. (detail ~= '' and (' · ' .. detail) or '')
 				end
-				events[#events + 1] =
-					text(tx, ry + px(19), fs(DETAIL), is_new and ACCENT or DETAIL_COLOR, detail, fade, cut)
-				-- hit_at looks from the last box back: the x, inside its row, comes after it
+				events[#events + 1] = text(
+					tx,
+					ry + px(19),
+					fs(DETAIL),
+					(says or is_new) and ACCENT or DETAIL_COLOR,
+					says or detail,
+					fade,
+					cut
+				)
+				-- hit_at looks from the last box back: the buttons, inside their row, come after it
 				hits[#hits + 1] =
 					{ x0 = x0, y0 = ry, x1 = f.right, y1 = ry + row_h, what = 'row', id = item.id, index = i }
-				if hovered then
-					local bx, by = f.right - pad - px(5) - xw, ry + (row_h - xw) / 2
+				for _, button in ipairs(buttons) do
+					local bx, by = button.x, button.y
 					events[#events + 1] = rect(bx, by, xw, xw, '2E2E2E', '00', px(4), fade)
-					events[#events + 1] = icon(bx + xw / 2, by + xw / 2, px(13), 'close', TITLE_COLOR, fade)
-					hits[#hits + 1] = { x0 = bx, y0 = by, x1 = bx + xw, y1 = by + xw, what = 'remove', id = item.id }
+					events[#events + 1] = icon(bx + xw / 2, by + xw / 2, px(13), button.icon, TITLE_COLOR, fade)
+					hits[#hits + 1] = { x0 = bx, y0 = by, x1 = bx + xw, y1 = by + xw, what = button.what, id = item.id }
 				end
 			end
 		end
@@ -557,6 +582,9 @@ return function(actions)
 	end
 
 	local function on_down()
+		if mp.get_time() < window_until then
+			return
+		end
 		catch_up()
 		local hit = hit_at(pointer)
 		if hit and hit.what == 'row' then
@@ -592,7 +620,15 @@ return function(actions)
 			actions.clear()
 		elseif hit.what == 'remove' and was.what == 'remove' and was.id == hit.id then
 			actions.remove(hit.id)
-		elseif hit.what == 'row' and was.id == hit.id then
+		elseif hit.what == 'window' and was.what == 'window' and was.id == hit.id then
+			window_until = mp.get_time() + DOUBLE_SECONDS
+			mp.add_timeout(DOUBLE_SECONDS + 0.01, function()
+				if not inside(pointer) then
+					set_section(false)
+				end
+			end)
+			actions.window(hit.id)
+		elseif hit.what == 'row' and not was.what and was.id == hit.id then
 			actions.play(hit.id)
 		end
 		draw()
@@ -619,7 +655,8 @@ return function(actions)
 	end
 
 	set_section = function(on)
-		if on == section_on and not on then
+		-- the second press of a double click on the last row's window button is not the video's either
+		if not on and (not section_on or mp.get_time() < window_until) then
 			return
 		end
 		section_on = on

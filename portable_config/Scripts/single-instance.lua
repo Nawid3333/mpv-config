@@ -1,10 +1,12 @@
 -- single-instance.lua - a file opened from Explorer while another plays: the
 -- old one plays on, and banners ask where the new one goes - here, in its
 -- place, behind it in the queue (queue/main.lua), or to a new window that plays
--- in front. With the bar's ask-where button off (settings.lua), it plays here at
--- once.
+-- in front. One opened while they ask waits its turn and gets banners of its own.
+-- With the bar's ask-where button off (settings.lua), it plays here at once.
+-- The queue's list opens a file's new window here too.
 
 local mp = require('mp')
+local utils = require('mp.utils')
 local clicks = dofile(mp.command_native({ 'expand-path', '~~/script-modules/banner-click.lua' }))
 local ask = dofile(mp.command_native({ 'expand-path', '~~/script-modules/ask-where.lua' }))
 
@@ -21,17 +23,33 @@ local TITLE_BYTES = 50
 -- files opened together come over about a second: the launchers take turns (mpv-single.cs TogetherMs)
 local BURST_SECONDS = 1
 
-local offer -- {old = {path, title}, files = {...}, launcher = <path>}
+-- how long a file loaded here may take to play before the next one is asked about all the same
+local START_SECONDS = 2
+
+---@class Burst files opened together
+---@field files string[]
+---@field old {path: string, title: string}|nil what plays while the banners ask
+---@field waited boolean|nil the banners asked about another one before
+---@field went string|nil the choice taken: here, queue or window
+---@field ahead integer|nil how many its queue banner says are before it
+---@field timer table|nil its new window starts once the burst is in
+
+local offer ---@type Burst|nil the banners ask about it
+local waiting = {} ---@type Burst[] opened meanwhile: asked about in turn
+local newest ---@type Burst|nil the last one opened: a file opened together with it goes where it goes
+local leaving ---@type Burst|nil "Play in a new window" taken, its last files may still come
+local coming -- {path, timer}: loaded here, not playing yet
 local expiry -- the timer that ends the offer with its banners
+local switch -- the timer that ends it once the ask-where button is off
 local banners -- (below) their clicks (banner-click.lua)
-local leaving -- {files, launcher, timer}: "Play in a new window" taken, its burst's last files may still come
-local queuing = false -- "Add to queue" taken: its burst's last files go to the queue too
 local last_open = 0 -- mp.get_time() of the last hand-off
+local launcher = mp.command_native({ 'expand-path', '~~exe_dir/mpv-single.exe' })
 local spawned
 
 local function publish()
 	mp.set_property_native(STATE, {
 		offer = offer and { old = offer.old.path, files = offer.files } or nil,
+		waiting = #waiting,
 		spawned = spawned,
 	})
 end
@@ -68,14 +86,18 @@ local function named(files)
 	return #files > 1 and string.format('%s and %d more', name, #files - 1) or name
 end
 
--- What plays, which a replace would end; nil when nothing would be lost by
--- replacing it (idle, or stopped at its end).
-local function snapshot()
-	local path = mp.get_property('path')
-	if not path or mp.get_property_native('idle-active') or mp.get_property_native('eof-reached') then
+--- What plays, which a replace would end; false when nothing would be lost by replacing it (idle, or stopped at its
+--- end); nil while a file is on its way into the player: known in a moment.
+---@return {path: string, title: string}|false|nil
+local function playing()
+	if coming then
 		return nil
 	end
-	return { path = path, title = mp.get_property('media-title') or path }
+	if mp.get_property_native('idle-active') or mp.get_property_native('eof-reached') then
+		return false
+	end
+	local path = mp.get_property('path')
+	return path and { path = path, title = mp.get_property('media-title') or path } or nil
 end
 
 --- How many wait in the queue; nil without queue/main.lua (no queue banner then).
@@ -85,6 +107,7 @@ local function queued()
 	return type(state) == 'table' and tonumber(state.count) or nil
 end
 
+---@param current Burst
 local function show_banners(current)
 	local seconds = tostring(o.banner_seconds)
 	local old = shorten(current.old.title)
@@ -97,15 +120,16 @@ local function show_banners(current)
 		named(current.files) .. ', in place of ' .. old,
 		seconds
 	)
-	local waiting = queued()
-	if waiting then
+	local ahead = queued()
+	current.ahead = ahead
+	if ahead then
 		mp.commandv(
 			'script-message-to',
 			'notify',
 			'show',
 			BANNERS.queue,
 			'Add to queue',
-			waiting == 0 and ('Plays after ' .. old) or string.format('Plays after the %d in the queue', waiting),
+			ahead == 0 and ('Plays after ' .. old) or string.format('Plays after the %d in the queue', ahead),
 			seconds
 		)
 	end
@@ -120,59 +144,163 @@ local function show_banners(current)
 	)
 end
 
-local on_ended -- (below) what plays came to its end while the banners ask
 local choose -- (below) a banner's choice
+local ask_no_more -- (below) the ask-where button went off
 
+---@param new Burst|nil
 local function set_offer(new)
 	if expiry then
 		expiry:kill()
-		expiry = nil
+		switch:kill()
+		expiry, switch = nil, nil
 	end
 	if offer and not new then
 		banners.stop()
-		mp.unobserve_property(on_ended)
 		for _, id in pairs(BANNERS) do
 			mp.commandv('script-message-to', 'notify', 'hide', id)
 		end
-	elseif new and not offer then
-		banners.watch()
-		mp.observe_property('eof-reached', 'bool', on_ended)
-		mp.observe_property('idle-active', 'bool', on_ended)
-	elseif new then
-		-- a click on its way was meant for the offer before
-		banners.hold()
 	end
 	offer = new
 	if new then
+		if new.waited then
+			-- a click on its way was meant for the one before
+			banners.hold()
+		end
+		banners.watch()
 		show_banners(new)
 		-- left alone: into the queue where it is offered (the owner, 2026-11-25; its x in the panel takes it out
 		-- again), else nothing changes
 		expiry = mp.add_timeout(o.banner_seconds, function()
-			expiry = nil
-			if queued() then
-				choose('queue')
-			else
-				set_offer(nil)
-			end
+			choose(queued() and 'queue' or 'none')
 		end)
+		switch = ask.when_off(ask_no_more)
 	end
 	publish()
 end
 
-local function play_here(files)
-	mp.commandv('loadfile', files[1], 'replace')
-	for i = 2, #files do
-		mp.commandv('loadfile', files[i], 'append')
+local look, ask_next -- (below)
+
+--- The files opened while others play that nothing is decided about yet, in their order.
+---@return Burst[]
+local function undecided()
+	local list = { offer }
+	for _, burst in ipairs(waiting) do
+		list[#list + 1] = burst
+	end
+	return list
+end
+
+local function arrived()
+	if coming then
+		coming.timer:kill()
+		coming = nil
+		look()
 	end
 end
 
--- at its end (keep-open) or gone idle there is nothing to lose any more: the offered files play here
-on_ended = function(_, value)
-	local waiting = offer
-	if value and waiting then
-		set_offer(nil)
-		play_here(waiting.files)
+---@param burst Burst
+local function play_here(burst)
+	burst.went = 'here'
+	if coming then
+		coming.timer:kill()
 	end
+	coming = { path = burst.files[1], timer = mp.add_timeout(START_SECONDS, arrived) }
+	for i, file in ipairs(burst.files) do
+		mp.commandv('loadfile', file, i == 1 and 'replace' or 'append')
+	end
+end
+
+---@param burst Burst
+local function to_queue(burst)
+	burst.went = 'queue'
+	mp.commandv('script-message-to', 'queue', 'add-files', unpack(burst.files))
+end
+
+---@param files string[]
+local function append_here(files)
+	-- not twice: autoload.lua queued the first file's folder before these came
+	local queued_here = {}
+	for i, entry in ipairs(mp.get_property_native('playlist') or {}) do
+		queued_here[i] = entry.filename
+	end
+	for _, file in ipairs(files) do
+		if not listed(queued_here, file) then
+			mp.commandv('loadfile', file, 'append')
+		end
+	end
+end
+
+--- Asks about the next one, once what plays is known: its title is on the banners.
+ask_next = function()
+	if offer or not waiting[1] then
+		return
+	end
+	local old = playing()
+	if old == nil then
+		return
+	end
+	local burst = table.remove(waiting, 1)
+	if old and same(old.path, burst.files[1]) then
+		-- opened twice while this mpv started
+		burst.went = 'here'
+		append_here(burst.files)
+		publish()
+		ask_next()
+	elseif old then
+		burst.old = old
+		set_offer(burst)
+	else
+		play_here(burst)
+		publish()
+	end
+end
+
+-- what plays has changed: at its end (keep-open) or gone idle there is nothing to lose any more, and the offered files
+-- play here
+look = function()
+	local burst = offer
+	if not burst then
+		ask_next()
+	elseif playing() == false then
+		set_offer(nil)
+		play_here(burst)
+	end
+end
+
+ask_no_more = function()
+	local left = undecided()
+	waiting = {}
+	set_offer(nil)
+	for _, burst in ipairs(left) do
+		if queued() then
+			to_queue(burst)
+		else
+			burst.went = 'none'
+		end
+	end
+end
+
+--- Starts a new mpv for the files: a window that plays. One minimized from its start has no size, and mpv's Vulkan
+--- output cannot start in it (mpv ends the file).
+---@param files string[]
+---@param done fun(started: boolean)
+local function spawn(files, done)
+	local args = { launcher, '--new-window', '--', unpack(files) }
+	spawned = args
+	publish()
+	-- the launcher starts mpv.com beside it, and says nothing here when that is gone
+	if not utils.file_info((launcher:gsub('[^/\\]+$', 'mpv.com'))) then
+		done(false)
+		return
+	end
+	mp.command_native_async({
+		name = 'subprocess',
+		args = args,
+		detach = true,
+		playback_only = false,
+	}, function(ok, res)
+		done(ok and type(res) == 'table' and (res.error_string or '') == '')
+	end)
 end
 
 local function start_window()
@@ -184,21 +312,14 @@ local function start_window()
 		going.timer:kill()
 	end
 	leaving = nil
-	-- a window that plays: one minimized from its start has no size, and mpv's
-	-- Vulkan output cannot start in it (mpv ends the file)
-	local args = { going.launcher, '--new-window', '--' }
-	for _, file in ipairs(going.files) do
-		args[#args + 1] = file
-	end
-	spawned = args
-	mp.command_native_async({
-		name = 'subprocess',
-		args = args,
-		detach = true,
-		playback_only = false,
-	}, function(ok, res)
-		if ok and type(res) == 'table' and (res.error_string or '') == '' then
+	spawn(going.files, function(started)
+		if started then
 			return
+		end
+		local detail = 'mpv-single.exe could not be started'
+		if queued() then
+			to_queue(going)
+			detail = detail .. ': added to the queue'
 		end
 		mp.commandv(
 			'script-message-to',
@@ -206,11 +327,10 @@ local function start_window()
 			'show',
 			'single-instance-failed',
 			'The new window did not open',
-			'mpv-single.exe could not be started',
+			detail,
 			'6'
 		)
 	end)
-	publish()
 end
 
 -- the new window once its burst is in: a file of it that came later would stay here
@@ -223,91 +343,153 @@ local function start_window_later()
 		going.timer:kill()
 	end
 	local wait = last_open + BURST_SECONDS - mp.get_time()
-	if wait > 0 then
+	if going == newest and wait > 0 then
 		going.timer = mp.add_timeout(wait, start_window)
 	else
 		start_window()
 	end
 end
 
-local function open(mode, launcher, ...)
+---@param burst Burst
+---@param files string[]
+local function join(burst, files)
+	for _, file in ipairs(files) do
+		if not listed(burst.files, file) then
+			burst.files[#burst.files + 1] = file
+		end
+	end
+end
+
+-- files opened together with the last one: they go where that one goes
+---@param files string[]
+local function open_with(files)
+	local burst = newest
+	if burst and not burst.went then
+		join(burst, files)
+		if burst == offer then
+			show_banners(burst)
+		end
+		publish()
+		return
+	end
+	if burst and burst == leaving then
+		join(burst, files)
+		start_window_later()
+		return
+	end
+	if burst and burst.went == 'queue' then
+		mp.commandv('script-message-to', 'queue', 'add-files', unpack(files))
+		return
+	end
+	append_here(files)
+end
+
+local function open(mode, from, ...)
 	local files = { ... }
 	if #files == 0 then
 		return
 	end
 	last_open = mp.get_time()
+	if from and from ~= '' then
+		launcher = from
+	end
 	if mode == 'append' then
-		local current = offer or leaving
-		if current then
-			-- opened together with the offered one: it goes where that one goes
-			for _, file in ipairs(files) do
-				if not listed(current.files, file) then
-					current.files[#current.files + 1] = file
-				end
-			end
-			if current == offer then
-				show_banners(current)
-				publish()
-			else
-				start_window_later()
-			end
-			return
-		end
-		if queuing then
-			mp.commandv('script-message-to', 'queue', 'add-files', unpack(files))
-			return
-		end
-		-- not twice: autoload.lua queued the first file's folder before these came
-		local queued = {}
-		for i, entry in ipairs(mp.get_property_native('playlist') or {}) do
-			queued[i] = entry.filename
-		end
-		for _, file in ipairs(files) do
-			if not listed(queued, file) then
-				mp.commandv('loadfile', file, 'append')
-			end
-		end
+		open_with(files)
 		return
 	end
 	-- a new burst: the window chosen for the last one starts now, with what came of it
 	start_window()
-	queuing = false
-	local old = snapshot()
-	if old and not same(old.path, files[1]) and launcher and launcher ~= '' and ask.asking() then
-		set_offer({ old = old, files = files, launcher = launcher })
+	local burst = { files = files }
+	if not ask.asking() then
+		ask_no_more()
+		newest = burst
+		play_here(burst)
 		return
 	end
-	set_offer(nil)
-	play_here(files)
+	-- opened again while it is asked about or waits: once, and its banners stay their time from now
+	for _, again in ipairs(undecided()) do
+		if same(again.files[1], files[1]) then
+			newest = again
+			join(again, files)
+			if again == offer then
+				set_offer(again)
+			end
+			return
+		end
+	end
+	newest = burst
+	local old = playing()
+	if old and same(old.path, files[1]) then
+		play_here(burst)
+		return
+	end
+	burst.waited = offer ~= nil or #waiting > 0
+	waiting[#waiting + 1] = burst
+	ask_next()
+	publish()
 end
 
 -- here: the offered files in place of what plays; queue: behind it, in the queue;
--- window: the launcher starts a new mpv for them, which plays in front
+-- window: the launcher starts a new mpv for them, which plays in front. Then the next one is asked about.
 choose = function(choice)
 	local taken = offer
-	if not taken or not BANNERS[choice] or (choice == 'queue' and not queued()) then
+	if not taken or (choice ~= 'none' and not BANNERS[choice]) or (choice == 'queue' and not queued()) then
 		return
 	end
 	set_offer(nil)
+	taken.went = choice
 	if choice == 'here' then
-		-- (a late file of its burst is appended here, as it should be)
-		play_here(taken.files)
+		play_here(taken)
+	elseif choice == 'queue' then
+		to_queue(taken)
+	elseif choice == 'window' then
+		start_window() -- (a window chosen a moment before, for other files)
+		leaving = taken
+		start_window_later()
+	end
+	ask_next()
+end
+
+--- A file of the queue's list (queue/main.lua) in a window of its own. It hears whether that started: it puts the file
+--- back where it was if not.
+---@param file string
+---@param token string
+local function new_window(file, token)
+	if not file or not token then
 		return
 	end
-	if choice == 'queue' then
-		queuing = true
-		mp.commandv('script-message-to', 'queue', 'add-files', unpack(taken.files))
-		return
-	end
-	start_window() -- (a window chosen a moment before, for other files)
-	leaving = { files = taken.files, launcher = taken.launcher }
-	start_window_later()
+	spawn({ file }, function(started)
+		mp.commandv('script-message-to', 'queue', 'faststream-queue-window-done', token, started and 'ok' or 'failed')
+	end)
 end
 
 banners = clicks.new('single-instance-click', BANNERS, choose)
 
+mp.register_event('file-loaded', function()
+	if coming and same(mp.get_property('path'), coming.path) then
+		arrived()
+	end
+end)
+mp.register_event('end-file', function(event)
+	if event.reason == 'error' then
+		arrived()
+	end
+end)
+for _, name in ipairs({ 'path', 'idle-active', 'eof-reached' }) do
+	mp.observe_property(name, 'native', function()
+		look()
+	end)
+end
+-- the queue banner says how many are before it: the one asked about before may just have joined them
+mp.observe_property('user-data/queue', 'native', function()
+	if offer and offer.ahead ~= queued() then
+		show_banners(offer)
+	end
+end)
+
 mp.register_script_message('open', open)
 -- a banner's click without a pointer (tests): here, queue or window
 mp.register_script_message('choose', choose)
+mp.register_script_message('new-window', new_window)
 
 publish()
