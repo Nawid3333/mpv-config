@@ -98,7 +98,9 @@ suite checks every feature.
   right ask **Play here**, **Add to queue** or **Play in a new window** (a
   second window that plays it, while the first plays on). No click within
   15 seconds, and it goes to the queue; if the old one ends first, the new one
-  plays. Hold `Ctrl` while opening a file to get a new window straight away.
+  plays. Open more meanwhile, and each is asked about in turn. In the queue's
+  list (hover the "Up next" card) a click plays a video now, and its buttons
+  open it in a new window or remove it. Hold `Ctrl` while opening a file to get a new window straight away.
 
 **Streams from the browser**
 - Works with a [FastStream fork](https://github.com/Nawid3333/FastStream) for

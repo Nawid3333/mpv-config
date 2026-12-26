@@ -462,6 +462,28 @@ H.run(function()
 	H.expect('the button here switches it on again', function()
 		return H.setting('ask_where')
 	end, true)
+	-- ... and off while the banners ask: that one waits in the queue at once, as if left alone
+	answers = {}
+	mp.commandv(
+		'script-message',
+		'faststream-offer',
+		'q4',
+		'10',
+		'Play here',
+		'',
+		'Play in a new window',
+		'',
+		'Add to queue',
+		''
+	)
+	H.check('an offer with the queue', H.wait_until(drawn, 5))
+	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+	H.expect('the button switched off meanwhile: it is answered queue at once', heard, 'q4 queue', nil, 2)
+	H.check('... its banners go', H.wait_until(gone, 3))
+	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+	H.expect('... (switched on again)', function()
+		return H.setting('ask_where')
+	end, true)
 	answers = {}
 	offer('a4', '10')
 	H.check('... and an offer asks again', H.wait_until(drawn, 5))

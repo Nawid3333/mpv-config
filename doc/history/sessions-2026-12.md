@@ -141,3 +141,21 @@ engineering log; `AGENTS.md` holds the current state and is read first).
 - CodeRabbit's review (PR #89): a question belongs to the video it was asked over (a late answer is only remembered), an
   address that does not open is forgotten, and the rows follow faststream-episodes.lua's look at the helper instead of
   the bare `connected`.
+
+## 2026-12-26: every video is asked about in turn, and a queued one opens in a new window
+
+- The owner: with the ask-where button on, a video started while the banners still ask, or while mpv is still loading the
+  one before, has to get banners of its own. single-instance.lua replaced the offer up with the newer one, and the file
+  before was lost; now bursts wait in a list (doc/scripts.md). FastStream's half is in the extension, which sends one
+  offer at a time.
+- A second file opened while mpv itself starts was asked about before this too. Measured with mpv-single.exe and this
+  config, 1.05, 1.1, 1.2, 1.3, 1.5, 1.8 and 2.2 s after the first: offered each time, in the one mpv. mpv's pipe is
+  there after about 0.1 s and its slowest answer took 0.24-0.34 s (5 starts, 2 with an empty shader cache), against the
+  launcher's 1.5 s. The launcher is unchanged.
+- The queue's list got a button that opens a video in a new window. A private window's stream keeps its files until that
+  window is up: faststream-private.lua removed them 2 s after the stream left the playlist, and a stream that came back
+  could not play.
+- Found on the way: without FastStream's setting (a window with local files only) the queue's countdown died with "bad
+  argument #2 to 'tonumber'": `mp.get_property_native` returns the error text as a second value, which `tonumber` takes
+  for a base. The queue stopped working at the end of the first video. The test had always set the setting.
+- "Play in a new window" that starts nothing (mpv-single.exe gone or blocked) lost the file; it goes to the queue now.

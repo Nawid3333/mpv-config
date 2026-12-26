@@ -36,6 +36,18 @@ local function banner(choice)
 	end
 end
 
+local function queue_files()
+	local names = {}
+	for i, item in ipairs((mp.get_property_native('user-data/queue') or {}).items or {}) do
+		names[i] = item.title
+	end
+	return table.concat(names, ' | ')
+end
+
+local function gone()
+	return banner('here') == nil and banner('queue') == nil and banner('window') == nil
+end
+
 local function drawn()
 	local here, window = banner('here'), banner('window')
 	return here ~= nil and here.box ~= nil and window ~= nil and window.box ~= nil
@@ -149,7 +161,10 @@ H.run(function()
 		LAUNCHER .. ' --new-window -- ' .. new
 	)
 	plays_on('... and the old file plays on here', clip)
-	H.eq('... its playlist as it was', playlist(), old_list)
+	-- (no window opened, as no launcher is there: the file waits in the queue)
+	H.expect('... the file is not lost: in the queue', queue_files, 'movie')
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... its playlist as it was', playlist, old_list)
 	H.eq('... and the double click did not go fullscreen', mp.get_property_native('fullscreen'), false)
 	H.check('the offer is done', offer() == nil)
 	H.check(
@@ -209,7 +224,9 @@ H.run(function()
 			end
 		end
 	end, 'The new window did not open')
-	H.eq('... none of it to the playlist here', playlist(), list)
+	H.expect('... and its files wait in the queue', queue_files, 'movie | clip2 | long')
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... none of it in the playlist here', playlist, list)
 	plays_on('... and the old file plays on here', clip)
 
 	-- the next hand-off within that second: the window chosen before starts at once, with its own files
@@ -228,22 +245,129 @@ H.run(function()
 	mp.commandv('script-message-to', 'single_instance', 'choose', 'window')
 	H.expect('... in a window of its own', spawned, LAUNCHER .. ' --new-window -- ' .. before, nil, 3)
 	plays_on('... and the old file plays on here', clip)
+	H.expect('... both in the queue, as no window opened', queue_files, 'movie | clip2')
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... (the queue cleared again)', queue_files, '')
 
-	-- a newer hand-off while the pointer rests on "Play here": a click a moment after was meant for the one replaced
+	-- Two more opened while the banners ask: each waits its turn and gets banners of its own.
+	local function asked()
+		return ((offer() or {}).files or {})[1]
+	end
 	open('replace', new)
 	H.check('a new offer', H.wait_until(drawn, 5))
-	local qx, qy = middle('here')
-	mp.commandv('mouse', tostring(math.floor(qx)), tostring(math.floor(qy)))
-	H.sleep(0.2)
 	open('replace', before)
-	H.expect('... replaced by a newer one', function()
-		return ((offer() or {}).files or {})[1]
-	end, before)
+	open('append', after)
+	open('replace', before)
+	open('replace', after)
+	H.expect('two files opened while the banners ask wait, one opened twice only once', function()
+		return state().waiting
+	end, 2)
+	H.eq('... the banners still ask about the first', asked(), new)
+	H.eq('... which none of them joined', #offer().files, 1)
+	local queue_at = { middle('queue') }
+	mp.commandv('mouse', tostring(math.floor(queue_at[1])), tostring(math.floor(queue_at[2])))
+	H.sleep(0.2)
+	mp.commandv('keydown', 'MBTN_LEFT')
+	mp.commandv('keyup', 'MBTN_LEFT')
+	H.expect('"Add to queue" for it: the next one is asked about', asked, before)
+	H.eq('... with the one opened together with it', offer().files[2], after)
+	-- the same button is under the pointer again, now for another file
 	mp.commandv('keydown', 'MBTN_LEFT')
 	mp.commandv('keyup', 'MBTN_LEFT')
 	H.sleep(0.3)
-	H.check('... a click right after it takes nothing', offer() ~= nil and path() == norm(clip), path())
-	plays_on('... and the old file plays on', clip)
+	H.eq('... a double click takes nothing for it', asked(), before)
+	H.expect('... its banners are up', drawn, true)
+	H.expect('... the queue banner counts the one just added', function()
+		return (banner('queue') or {}).detail
+	end, 'Plays after the 1 in the queue')
+	H.eq('... which is the first', queue_files(), 'movie')
+	plays_on('... what plays plays on', clip)
+	H.sleep(0.4)
+	click_at(middle('here'))
+	H.expect('"Play here" for the second: it plays', path, norm(before))
+	H.expect('... then the third is asked about', asked, after)
+	H.eq('... with what plays now', norm(offer().old), norm(before))
+	H.expect('... on its banners', function()
+		return (banner('window') or {}).detail
+	end, 'clip2.mkv plays on')
+	H.eq('... and none waits', state().waiting, 0)
+	starts_then = starts
+	H.expect('left alone, it goes to the queue behind the first', queue_files, 'movie | long', nil, 8)
+	H.check('... with its banners', H.wait_until(gone, 3))
+	plays_on('... what plays plays on', before)
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.load(clip)
+
+	-- the first of three into a window of its own, the second dropped by nobody: what plays ends meanwhile
+	H.wait_until(function()
+		return #((mp.get_property_native('user-data/notify') or {}).cards or {}) == 0
+	end, 6)
+	open('replace', new)
+	H.check('a new offer', H.wait_until(drawn, 5))
+	open('replace', before)
+	open('replace', after)
+	mp.commandv('script-message-to', 'single_instance', 'choose', 'window')
+	H.expect(
+		'"Play in a new window" with others waiting: it starts at once, with its own file',
+		spawned,
+		LAUNCHER .. ' --new-window -- ' .. new,
+		nil,
+		0.5
+	)
+	H.expect('... that is not there: the file goes to the queue', queue_files, 'movie')
+	H.expect('... the next one is asked about', asked, before)
+	mp.commandv('seek', tostring(mp.get_property_number('duration') - 0.5), 'absolute', 'exact')
+	H.expect('what plays ends: it plays here', path, norm(before), nil, 5)
+	H.expect('... and the third is asked about', asked, after)
+	mp.commandv('script-message-to', 'single_instance', 'choose', 'queue')
+	H.expect('... and queued', queue_files, 'movie | long')
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... (the queue cleared again)', queue_files, '')
+
+	-- one that does not open, with another waiting: that one plays
+	open('replace', H.root .. '/no-such-file.mkv')
+	H.check('a file that is not there: an offer', H.wait_until(offer, 2))
+	open('replace', new)
+	mp.commandv('script-message-to', 'single_instance', 'choose', 'here')
+	H.expect('... taken here, it fails and the next one plays', path, norm(new), nil, 6)
+	H.check('... unasked', offer() == nil)
+
+	-- nothing plays: the first plays, one opened before it does is asked about
+	mp.commandv('stop')
+	H.expect('mpv idles', function()
+		return mp.get_property_native('idle-active')
+	end, true, nil, 3)
+	open('replace', clip)
+	open('replace', new)
+	H.expect('on an idle mpv the first plays', path, norm(clip))
+	H.expect('... and one opened while it still loads is asked about', asked, new)
+	H.eq('... with the first as what plays', norm(offer().old), norm(clip))
+	mp.commandv('script-message-to', 'single_instance', 'choose', 'queue')
+	H.expect('... and queued', queue_files, 'movie')
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.load(clip)
+
+	-- the queue's list opens a file in a new window: the launcher starts it, and the queue hears when that fails
+	mp.commandv('script-message-to', 'queue', 'add-files', before, new)
+	H.expect('two queued', queue_files, 'clip2 | movie')
+	mp.commandv(
+		'script-message-to',
+		'queue',
+		'open-window',
+		tostring(mp.get_property_native('user-data/queue').items[1].id)
+	)
+	H.expect(
+		"a queued file in a new window: the last hand-off's launcher starts it",
+		spawned,
+		LAUNCHER .. ' --new-window -- ' .. before
+	)
+	H.expect('... which is not there: the file is back in its place', queue_files, 'clip2 | movie')
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... (the queue cleared again)', queue_files, '')
+	starts_then = starts
+	H.wait_until(function()
+		return #((mp.get_property_native('user-data/notify') or {}).cards or {}) == 0
+	end, 8)
 
 	-- left alone, the offer goes with its banners and the file goes to the queue (the owner, 2026-11-25: its x in the
 	-- queue takes it out again); what plays plays on. The pointer rests on a banner meanwhile.
@@ -348,6 +472,8 @@ H.run(function()
 	end, 6)
 	open('replace', before)
 	H.check('an offer', H.wait_until(drawn, 5))
+	-- and one that waits
+	open('replace', clip)
 	H.write_setting('ask_where', false)
 	open('replace', new)
 	H.expect(
@@ -362,7 +488,11 @@ H.run(function()
 			return banner('here') == nil and banner('window') == nil and banner('queue') == nil
 		end, 3)
 	)
-	H.eq('... in place of the old playlist', norm(playlist()), norm(new))
+	H.expect('... in place of the old playlist, those not decided yet in the queue behind it', function()
+		return norm(playlist())
+	end, norm(new .. ' | ' .. before .. ' | ' .. clip))
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... (the queue cleared again)', queue_files, '')
 	open('append', before)
 	H.expect('... one opened with it joins the playlist', function()
 		return norm(playlist())
@@ -373,9 +503,9 @@ H.run(function()
 		banner('here') == nil and banner('queue') == nil and banner('window') == nil,
 		require('mp.utils').format_json(mp.get_property_native('user-data/notify'))
 	)
-	-- past the gone offer's time (banner_seconds = 4): left alone it would have gone to the queue
+	-- past the gone offer's time (banner_seconds = 4)
 	H.sleep(4)
-	H.eq('... and the gone offer queues nothing later', norm(playlist()), norm(new .. ' | ' .. before))
+	H.eq('... and the gone offer queues nothing again later', norm(playlist()), norm(new .. ' | ' .. before))
 	-- switched on again with this window's button: settings.lua reads the file first, as the other window left it
 	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
 	H.expect('the button here switches it on again', function()
@@ -386,6 +516,8 @@ H.run(function()
 	open('replace', new)
 	H.check('... and a file handed over while another plays is offered again', H.wait_until(drawn, 5))
 	plays_on('... what plays plays on', after)
-	mp.commandv('script-message-to', 'single_instance', 'choose', 'here')
-	H.expect('... (taken here)', path, norm(new))
+	mp.commandv('script-message-to', 'settings', 'toggle-ask-where')
+	H.expect('the button switches it off while the banners ask: they go', gone, true)
+	H.expect('... the file waits in the queue', queue_files, 'movie')
+	plays_on('... what plays plays on', after)
 end)

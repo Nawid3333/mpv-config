@@ -32,4 +32,18 @@ function M.asking()
 	return M.of(utils.parse_json(text or ''))
 end
 
+--- For banners that ask: calls back once the switch goes off, in whichever window. Kill the timer with the banners.
+---@param off fun()
+---@return table timer
+function M.when_off(off)
+	local timer
+	timer = mp.add_periodic_timer(0.5, function()
+		if not M.asking() then
+			timer:kill()
+			off()
+		end
+	end)
+	return timer
+end
+
 return M

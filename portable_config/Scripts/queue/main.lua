@@ -16,7 +16,7 @@ local o = {
 	-- the countdown without FastStream's own setting (user-data/faststream/countdown): its default
 	countdown_seconds = 5,
 	max_items = 50,
-	-- how long FastStream may take to open a stream's window: past that the stream goes back into the queue
+	-- how long the new window may take to open: past that the item goes back into the queue
 	window_seconds = 30,
 	-- the script that opens a file's window; the tests name themselves
 	window_script = 'single_instance',
@@ -51,7 +51,7 @@ local panel -- (below) panel.lua's handle
 local last_added -- {id, at}: the panel marks it for a moment
 local shown_next -- what the card showed last as next: {id, path}
 local connected, opens_queued = false, false
-local leaving = {} -- [token] = {item, place, timer}: streams FastStream opens in a new window
+local leaving = {} -- [token] = {item, place, timer}: their new windows are being opened
 local windows = 0 -- the last one's token
 
 local upcoming -- (below)
@@ -68,11 +68,18 @@ local function publish()
 			sub_files = item.options and item.options['sub-files'] or nil,
 		}
 	end
+	-- a private window's files stay while an item may still come back
+	local away = {}
+	for _, gone in pairs(leaving) do
+		away[#away + 1] =
+			{ path = gone.item.url, sub_files = gone.item.options and gone.item.options['sub-files'] or nil }
+	end
 	local up = upcoming()
 	shown_next = up and { id = up.id, path = up.path } or nil
 	mp.set_property_native(STATE, {
 		count = #items,
 		items = list,
+		leaving = away,
 		countdown = countdown and { seconds = countdown.total, left = countdown.left, id = countdown.item.id } or nil,
 		added = last_added and last_added.id or nil,
 		next = up and { id = up.id, title = up.title, detail = up.detail, queued = up.queued, path = up.path } or nil,
@@ -492,6 +499,22 @@ local function put_back(item, place)
 	mp.commandv('script-message-to', 'notify', 'show', 'queue', 'The new window did not open', item.title, '6')
 end
 
+--- The answer of FastStream (a stream) or single-instance.lua (a file).
+---@param token string|nil
+---@param result string|nil "ok": its new window opens
+local function window_done(token, result)
+	local gone = token and leaving[token]
+	if not gone then
+		return
+	end
+	leaving[token] = nil
+	gone.timer:kill()
+	if result ~= 'ok' then
+		put_back(gone.item, gone.place)
+	end
+	publish()
+end
+
 --- Plays a queued item in a new window. It leaves the queue at once: a countdown would start it here too.
 ---@param id integer
 local function open_window(id)
@@ -504,38 +527,25 @@ local function open_window(id)
 	if not item or not place then
 		return
 	end
-	if item.kind == 'file' then
-		-- a window that does not open says so there, and the file comes back (add-files)
-		if not mp.commandv('script-message-to', o.window_script, 'new-window', item.url) then
-			put_back(item, place)
-		end
-		return
-	end
 	windows = windows + 1
 	local token = tostring(windows)
 	leaving[token] = {
 		item = item,
 		place = place,
 		timer = mp.add_timeout(o.window_seconds, function()
-			leaving[token] = nil
-			put_back(item, place)
+			window_done(token, 'failed')
 		end),
 	}
-	-- a broadcast: FastStream's helper hears it as a client-message
-	mp.commandv('script-message', 'faststream-queue-window', token, item.url)
+	publish()
+	if item.kind == 'stream' then
+		-- a broadcast: FastStream's helper hears it as a client-message
+		mp.commandv('script-message', 'faststream-queue-window', token, item.url)
+	elseif not mp.commandv('script-message-to', o.window_script, 'new-window', item.url, token) then
+		window_done(token, 'failed')
+	end
 end
 
-mp.register_script_message('faststream-queue-window-done', function(token, result)
-	local gone = token and leaving[token]
-	if not gone then
-		return
-	end
-	leaving[token] = nil
-	gone.timer:kill()
-	if result ~= 'ok' then
-		put_back(gone.item, gone.place)
-	end
-end)
+mp.register_script_message('faststream-queue-window-done', window_done)
 
 local function clear()
 	local gone = items
@@ -598,7 +608,8 @@ mp.register_script_message('move', move)
 --- The countdown's seconds: FastStream's autoplay setting while its helper follows this window, else the default.
 ---@return integer
 local function countdown_seconds()
-	local seconds = tonumber(mp.get_property_native(COUNTDOWN_SETTING))
+	-- (one value: a property not there comes with an error text, which tonumber takes for a base)
+	local seconds = tonumber((mp.get_property_native(COUNTDOWN_SETTING)))
 	if not seconds or seconds ~= seconds or seconds < 0 then
 		seconds = o.countdown_seconds
 	end

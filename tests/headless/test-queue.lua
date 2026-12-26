@@ -385,8 +385,10 @@ H.run(function()
 	-- A row's other button: the item plays in a window of its own. This test stands in for the two that open one:
 	-- single-instance.lua for files (queue-window_script), FastStream for streams (which has queue-window_seconds, 2 s).
 	local files, streams = {}, {}
-	mp.register_script_message('new-window', function(file)
+	local file_window = 'ok' -- what comes of it
+	mp.register_script_message('new-window', function(file, token)
 		files[#files + 1] = file
+		mp.commandv('script-message-to', 'queue', 'faststream-queue-window-done', token, file_window)
 	end)
 	mp.register_script_message('faststream-queue-window', function(token, url)
 		streams[#streams + 1] = { token = token, url = url }
@@ -434,6 +436,17 @@ H.run(function()
 	end
 	local E = clip('orange', 120)
 	local a, b = title_of(A), title_of(B)
+	-- without FastStream there is no countdown setting: the default
+	mp.del_property('user-data/faststream/countdown')
+	H.load(E)
+	mp.commandv('script-message-to', 'queue', 'add-files', A)
+	H.expect('one queued', count, 1)
+	mp.commandv('seek', '119', 'absolute')
+	H.expect('what plays ends without FastStream: the countdown runs, 5 s', function()
+		return (queue().countdown or {}).seconds
+	end, 5, nil, 6)
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... cleared', count, 0)
 	H.load(E)
 	mp.set_property_native('user-data/faststream/countdown', 2)
 	mp.commandv('script-message-to', 'queue', 'add-files', A, B)
@@ -479,6 +492,15 @@ H.run(function()
 	H.eq('... it left the queue', titles(), a .. ' | ' .. EPISODE)
 	H.eq('... and the playlist', playlist(), E .. ' | ' .. A .. ' | ' .. C)
 	H.eq('... what plays plays on', mp.get_property('path'), E)
+	file_window = 'failed'
+	open_window(a)
+	H.expect('a file whose window does not open', opened, B .. ' ' .. A .. ' / 0')
+	H.expect('... is back in its place', titles, a .. ' | ' .. EPISODE)
+	H.expect('... and a banner says so', function()
+		local c = card('queue') or {}
+		return tostring(c.title) .. ' | ' .. tostring(c.detail)
+	end, 'The new window did not open | ' .. a)
+	mp.commandv('script-message-to', 'notify', 'hide', 'queue')
 
 	mp.set_property_native('user-data/faststream/connected', true)
 	hover(EPISODE)
