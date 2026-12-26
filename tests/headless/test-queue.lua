@@ -388,13 +388,29 @@ H.run(function()
 	for i = 1, 40 do
 		many[i] = clip('gray', 200 + i)
 	end
-	mp.commandv('script-message-to', 'queue', 'add-files', unpack(many))
-	H.wait_until(function()
-		return (mp.get_property_number('playlist-count') or 0) >= 5
-	end, 5, 0.001)
-	mp.commandv('loadfile', B, 'replace')
-	H.info('replaced after ' .. count() .. ' of 40')
-	H.expect('a replace while files are being added: none is lost', count, 40, nil, 10)
+	-- (a slow machine may be through with all of them before the replace: once more then)
+	local added
+	for _ = 1, 5 do
+		mp.commandv('script-message-to', 'queue', 'add-files', unpack(many))
+		H.wait_until(function()
+			return (mp.get_property_number('playlist-count') or 0) >= 5
+		end, 5, 0.001)
+		added = (mp.get_property_number('playlist-count') or 0) - 1
+		mp.commandv('loadfile', B, 'replace')
+		if added < 40 then
+			break
+		end
+		H.wait_until(function()
+			return playlist() == B .. ' | ' .. table.concat(many, ' | ')
+		end, 10)
+		mp.commandv('script-message-to', 'queue', 'clear')
+		H.wait_until(function()
+			return count() == 0
+		end, 5)
+		H.load(A)
+	end
+	H.check('a replace while files are being added', added >= 1 and added < 40, 'after ' .. added .. ' of 40')
+	H.expect('... none is lost', count, 40, nil, 10)
 	H.expect('... in their order, behind what plays now', playlist, B .. ' | ' .. table.concat(many, ' | '), nil, 5)
 	mp.commandv('script-message-to', 'queue', 'clear')
 	H.expect('... cleared', count, 0)
@@ -403,10 +419,10 @@ H.run(function()
 	-- single-instance.lua for files (queue-window_script), FastStream for streams (which has queue-window_seconds, 2 s).
 	local files, streams = {}, {}
 	local file_window = 'ok' -- what comes of it; nil: answered later
-	local file_token
+	local file_tokens = {}
 	mp.register_script_message('new-window', function(file, token)
 		files[#files + 1] = file
-		file_token = token
+		file_tokens[#file_tokens + 1] = token
 		if file_window then
 			mp.commandv('script-message-to', 'queue', 'faststream-queue-window-done', token, file_window)
 		end
@@ -573,16 +589,64 @@ H.run(function()
 
 	-- two on their way at once, and neither opens: each back where it was
 	file_window = nil
+	local told = #file_tokens
+	local function told_files(more)
+		H.expect('... (' .. more .. ' told to single-instance.lua)', function()
+			return #file_tokens - told
+		end, more)
+	end
 	open_window(a)
 	open_window(EPISODE)
 	H.expect('two told to open in windows', titles, b)
-	answer(file_token, 'failed')
-	H.expect('... the first fails', titles, a .. ' | ' .. b)
-	H.expect('... the second is told to FastStream', function()
+	told_files(1)
+	H.expect('... (one to FastStream)', function()
 		return #streams
 	end, 4)
+	answer(file_tokens[told + 1], 'failed')
+	H.expect('... the first fails', titles, a .. ' | ' .. b)
 	answer(streams[4].token, 'failed')
-	H.expect('... and fails too: the order is the old one', titles, all)
+	H.expect('... and the second: the order is the old one', titles, all)
+
+	-- the two last ones, in either order, and one added meanwhile
+	mp.commandv('script-message-to', 'queue', 'remove', tostring(id_of(EPISODE)))
+	H.expect('two files wait', titles, a .. ' | ' .. b)
+	for _, first in ipairs({ 1, 2 }) do
+		told = #file_tokens
+		open_window(a)
+		open_window(b)
+		H.expect('both told to open in windows', titles, '')
+		told_files(2)
+		answer(file_tokens[told + first], 'failed')
+		H.expect('... number ' .. first .. ' fails', count, 1)
+		mp.commandv('script-message-to', 'queue', 'add-files', C)
+		H.expect('... another is queued', count, 2)
+		answer(file_tokens[told + 3 - first], 'failed')
+		H.expect(
+			'... the other fails: the old order, the new one last',
+			titles,
+			a .. ' | ' .. b .. ' | ' .. title_of(C)
+		)
+		mp.commandv('script-message-to', 'queue', 'remove', tostring(id_of(title_of(C))))
+		H.expect('... (that one removed)', titles, a .. ' | ' .. b)
+	end
+
+	-- its first window took too long and it is told once more; then that window opens after all, and the second fails
+	told = #file_tokens
+	open_window(a)
+	told_files(1)
+	H.expect('one without an answer comes back', titles, a .. ' | ' .. b, nil, 4)
+	open_window(a)
+	told_files(2)
+	answer(file_tokens[told + 1], 'ok')
+	answer(file_tokens[told + 2], 'failed')
+	H.sleep(0.4)
+	H.eq('told once more, the first window opened late: it does not come back', titles(), b)
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... (cleared)', count, 0)
+	mp.commandv('script-message-to', 'queue', 'add-files', A)
+	add_stream()
+	mp.commandv('script-message-to', 'queue', 'add-files', B)
+	H.expect('... (queued anew)', titles, all)
 
 	-- FastStream's helper killed hard clears nothing, but its heartbeat stops (stale after 1 s here)
 	mp.set_property_native('user-data/faststream/heartbeat', 1000)
@@ -612,6 +676,9 @@ H.run(function()
 	H.expect('... in a window of its own: it runs for the next one', function()
 		return (queue().countdown or {}).id
 	end, id_of(a), nil, 1)
+	H.expect('... (told to FastStream)', function()
+		return #streams
+	end, 5)
 	answer(streams[5].token, 'ok')
 	H.expect('... which plays here', function()
 		return mp.get_property('path')

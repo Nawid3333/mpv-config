@@ -54,7 +54,7 @@ local panel -- (below) panel.lua's handle
 local last_added -- {id, at}: the panel marks it for a moment
 local shown_next -- what the card showed last as next: {id, path}
 local beat_at -- mp.get_time() of the helper's last heartbeat, nil until it sent one
-local leaving = {} -- [token] = {item, place, behind, timer}: their new windows are being opened
+local leaving = {} -- [token] = {item, place, ahead, behind, timer}: their new windows are being opened
 local late = {} -- [token] = item: back in the queue, as their windows took too long
 local windows = 0 -- the last one's token
 
@@ -499,17 +499,19 @@ local function opens(item)
 		)
 end
 
---- Back where it was: before the first one still there that came after it, else at its old place.
+--- Back where it was: behind the last one still there that came before it, else before the first one that came after
+--- it, else at its old place.
 ---@param item QueueItem
 ---@param place integer
+---@param ahead table<QueueItem, boolean>
 ---@param behind table<QueueItem, boolean>
-local function put_back(item, place, behind)
+local function put_back(item, place, ahead, behind)
+	local after, before
 	for i, other in ipairs(items) do
-		if behind[other] then
-			place = i
-			break
-		end
+		after = ahead[other] and i + 1 or after
+		before = before or (behind[other] and i)
 	end
+	place = after or before or place
 	item.id = nil
 	add(item, place)
 	mp.commandv('script-message-to', 'notify', 'show', 'queue', 'The new window did not open', item.title, '6')
@@ -528,13 +530,21 @@ local function window_done(token, result)
 			if item.id and find(item.id) then
 				remove(item.id)
 			end
+			-- told once more meanwhile: whatever comes of that, it does not come back
+			for other, again in pairs(leaving) do
+				if again.item == item then
+					again.timer:kill()
+					leaving[other] = nil
+				end
+			end
+			publish()
 		end
 		return
 	end
 	leaving[token] = nil
 	gone.timer:kill()
 	if result ~= 'ok' then
-		put_back(gone.item, gone.place, gone.behind)
+		put_back(gone.item, gone.place, gone.ahead, gone.behind)
 	end
 	publish()
 end
@@ -553,21 +563,22 @@ local function open_window(id)
 	end
 	windows = windows + 1
 	local token = tostring(windows)
-	local behind = {}
-	for i = place, #items do
-		behind[items[i]] = true
+	local ahead, behind = {}, {}
+	for i, other in ipairs(items) do
+		(i < place and ahead or behind)[other] = true
 	end
-	-- one that left before it, from the same place, may come back after it
+	-- the others on their way have their place too: either may come back first
 	for _, gone in pairs(leaving) do
 		if gone.behind[item] then
-			for other in pairs(behind) do
-				gone.behind[other] = true
-			end
+			ahead[gone.item] = true
+		elseif gone.ahead[item] then
+			behind[gone.item] = true
 		end
 	end
 	leaving[token] = {
 		item = item,
 		place = place,
+		ahead = ahead,
 		behind = behind,
 		timer = mp.add_timeout(o.window_seconds, function()
 			late[token] = item

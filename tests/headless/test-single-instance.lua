@@ -8,8 +8,9 @@
 -- stay 4 s here (banner_seconds).
 local H = dofile(debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$') .. 'lib/harness.lua')
 
--- beside mpv.com, which the real one starts
-local LAUNCHER = mp.command_native({ 'expand-path', '~~exe_dir/no-such-launcher.exe' })
+-- mpv.com, which the real one starts, is beside it (the test writes a stand-in)
+local CONFIG = mp.command_native({ 'expand-path', '~~/' }):gsub('[/\\]$', '')
+local LAUNCHER = CONFIG .. '/no-such-launcher.exe'
 local IDS = { here = 'single-instance', queue = 'single-instance-queue', window = 'single-instance-window' }
 
 -- mpv reports a local path with \ (Windows): compare paths that way
@@ -122,7 +123,22 @@ local function plays_on(name, file)
 	)
 end
 
+---@param from string|nil nil: an empty file
+---@param to string
+local function copy(from, to)
+	local data = ''
+	if from then
+		local source = assert(io.open(from, 'rb'))
+		data = source:read('*a')
+		source:close()
+	end
+	local target = assert(io.open(to, 'wb'))
+	target:write(data)
+	target:close()
+end
+
 H.run(function()
+	copy(nil, CONFIG .. '/mpv.com')
 	local clip = H.media_path('plain/clip.mkv')
 	local before = H.media_path('second/clip2.mkv')
 	local after = H.media_path('long/long.mkv')
@@ -325,11 +341,15 @@ H.run(function()
 	mp.commandv('script-message-to', 'queue', 'clear')
 	H.expect('... (the queue cleared again)', queue_files, '')
 
-	-- a launcher without mpv.com beside it opens nothing, and could not say so
-	mp.commandv('script-message-to', 'single_instance', 'open', 'replace', H.root .. '/mpv-single.exe', clip)
+	-- a launcher that starts, but has no mpv.com beside it, opens nothing and could not say so: Windows' where.exe
+	-- stands in for it
+	local bare = CONFIG .. '/Scripts/where-as-launcher.exe'
+	copy((os.getenv('SystemRoot') or 'C:/Windows') .. '/System32/where.exe', bare)
+	mp.commandv('script-message-to', 'single_instance', 'open', 'replace', bare, clip)
 	H.check('a hand-off of a launcher without mpv.com: an offer', H.wait_until(offer, 2))
 	mp.commandv('script-message-to', 'single_instance', 'choose', 'window')
 	H.expect('... no window: the file goes to the queue', queue_files, 'clip', nil, 3)
+	os.remove(bare)
 	mp.commandv('script-message-to', 'queue', 'clear')
 	H.expect('... (the queue cleared again)', queue_files, '')
 
