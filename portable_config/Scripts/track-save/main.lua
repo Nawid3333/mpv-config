@@ -219,6 +219,11 @@ local function is_local(source)
 	return p == nil or p:lower() == 'file'
 end
 
+-- Its data comes over the network: a web address, or a playlist file (FastStream's helper writes such) of web addresses.
+local function is_stream(source)
+	return not is_local(source) or source:lower():match('%.m3u8?$') ~= nil
+end
+
 local function file_size(path)
 	local info = path and utils.file_info(path)
 	return info and info.size or nil
@@ -350,6 +355,7 @@ local function network_options(job)
 	job.lavf_o = mp.get_property_native('demuxer-lavf-o') or {}
 	job.stream_lavf_o = mp.get_property_native('stream-lavf-o') or {}
 	job.demuxer = mp.get_property('demuxer')
+	job.network_timeout = mp.get_property_number('network-timeout', 60)
 end
 
 local function ffmpeg_args(job, exe)
@@ -369,6 +375,14 @@ local function ffmpeg_args(job, exe)
 		end
 		if job.referrer then
 			add('-referer', job.referrer)
+		end
+		if job.source:lower():match('^https?://') then
+			-- as mpv's own: ffmpeg by itself ends the file where the connection broke off and calls it done, and waits
+			-- for good on one that stands still
+			add('-reconnect', '1', '-reconnect_delay_max', '7')
+			if job.network_timeout > 0 then
+				add('-rw_timeout', string.format('%d', job.network_timeout * 1e6))
+			end
 		end
 	elseif job.source:lower():match('%.m3u8?$') then
 		-- a playlist file (FastStream's helper writes such for streams mpv cannot open from their address): its
@@ -588,7 +602,14 @@ local function finish(job, ok, why)
 			last = { ok = true, kind = job.kind, id = job.id, file = final, backend = job.backend }
 			msg.info('saved ' .. track_label(job) .. ' to ' .. final .. ' (' .. job.backend .. ')')
 			click.hold()
-			banner('Saved ' .. track_label(job) .. ' · click to show', basename(final), 8)
+			local reached = ''
+			if job.reached then
+				-- not a failure: a track can be shorter than its film
+				reached = ', only up to ' .. mp.format_time(job.reached)
+				last.reached = job.reached
+				msg.warn(string.format('%s ends at %.0f of %.0f s', track_label(job), job.reached, job.duration))
+			end
+			banner('Saved ' .. track_label(job) .. reached .. ' · click to show', basename(final), 8)
 			click.watch()
 			if click_timer then
 				click_timer:kill()
@@ -624,6 +645,15 @@ local function finish(job, ok, why)
 	start_next()
 end
 
+-- Where an audio or video track ends that stops well before its file does, or nil: they run to the file's end.
+local function stops_early(job)
+	if job.kind == 'sub' or not job.duration or job.duration <= 0 then
+		return nil
+	end
+	local pos = read_position(job.progress_file) or 0
+	return pos < job.duration - math.max(2, job.duration * 0.01) and pos or nil
+end
+
 local run -- (below)
 
 local function on_exit(job, success, res, err)
@@ -640,6 +670,10 @@ local function on_exit(job, success, res, err)
 	-- the recorder writes a header even when nothing came: below 1 KiB is no track (a subtitle file can be smaller)
 	local enough = size > (job.backend == 'mpv' and 1024 or 0)
 	if success and status == 0 and enough then
+		-- ffmpeg calls a download done that the server ended early
+		if job.backend == 'ffmpeg' and is_stream(job.source) then
+			job.reached = stops_early(job)
+		end
 		finish(job, true)
 		return
 	end
@@ -762,13 +796,10 @@ local function take_from_copy(job)
 			from_download(job, 'ffmpeg could not take it from the copy: ' .. (why ~= '' and why or tostring(err)))
 			return
 		end
-		-- audio and video run to the file's end; one that stops early is not the whole track
-		if job.kind ~= 'sub' and job.duration and job.duration > 0 then
-			local pos = read_position(job.progress_file) or 0
-			if pos < job.duration - math.max(2, job.duration * 0.01) then
-				from_download(job, string.format('the copy holds %.0f of its %.0f s', pos, job.duration))
-				return
-			end
+		local reached = stops_early(job)
+		if reached then
+			from_download(job, string.format('the copy holds %.0f of its %.0f s', reached, job.duration))
+			return
 		end
 		finish(job, true)
 	end)
@@ -1064,7 +1095,7 @@ local function new_job(kind, id)
 		job.local_id = id
 		job.edition = mp.get_property('current-edition')
 		job.duration = mp.get_property_number('duration')
-		if is_local(path) and not path:lower():match('%.m3u8?$') then
+		if not is_stream(path) then
 			job.base = sanitize(mp.get_property('filename/no-ext'))
 		end
 	end
@@ -1088,7 +1119,7 @@ local function new_job(kind, id)
 	-- from mpv's buffer: a stream's own track that plays (a local file is read faster than its buffer is copied;
 	-- a FastStream playlist file in the temp folder is a stream), of a known length (an endless one is never whole).
 	-- Closed captions (no ff-index) are no track of the file mpv could copy.
-	local stream = not is_local(path) or path:lower():match('%.m3u8?$')
+	local stream = is_stream(path)
 	if
 		o.from_buffer
 		and (stream or o.buffer_local)
@@ -1206,7 +1237,8 @@ mp.add_timeout(10, function()
 	if not TEMP then
 		return
 	end
-	for _, name in ipairs(utils.readdir(TEMP, 'files') or {}) do
+	-- 'all': for 'files' mpv asks Windows about each entry, 0.4 to 0.7 s in a temp folder of 15,000 (measured)
+	for _, name in ipairs(utils.readdir(TEMP, 'all') or {}) do
 		if name:match('^mpv%-track%-save%-%d+%-%d+%-buffer%.%w+$') then
 			local path = utils.join_path(TEMP, name)
 			local info = utils.file_info(path)
