@@ -567,12 +567,19 @@ local function open_window(id)
 	for i, other in ipairs(items) do
 		(i < place and ahead or behind)[other] = true
 	end
-	-- the others on their way have their place too: either may come back first
+	-- the others on their way have their place too: either may come back first, or not at all
+	local function join(set, more)
+		for other in pairs(more) do
+			set[other] = true
+		end
+	end
 	for _, gone in pairs(leaving) do
 		if gone.behind[item] then
 			ahead[gone.item] = true
+			join(gone.behind, behind)
 		elseif gone.ahead[item] then
 			behind[gone.item] = true
+			join(gone.ahead, ahead)
 		end
 	end
 	leaving[token] = {

@@ -436,6 +436,16 @@ H.run(function()
 	local function answer(token, result)
 		mp.commandv('script-message', 'faststream-queue-window-done', token, result)
 	end
+	-- (a request comes a moment after the item left the queue)
+	local function answer_nth(requests, n, result)
+		if H.wait_until(function()
+			return requests[n] ~= nil
+		end, 5) then
+			answer(type(requests[n]) == 'table' and requests[n].token or requests[n], result)
+		else
+			H.check('request ' .. n .. ' came', false)
+		end
+	end
 	local EPISODE = 'Sky Harbor – Episode 8'
 	local function add_stream()
 		mp.commandv(
@@ -556,7 +566,7 @@ H.run(function()
 	end, C)
 	H.check('... by a token', type(streams[1].token) == 'string' and streams[1].token ~= '')
 	answer('no-such-token', 'failed')
-	answer(streams[1].token, 'ok')
+	answer_nth(streams, 1, 'ok')
 	H.sleep(2.4)
 	H.eq('... its window opened: it does not come back', playlist(), E .. ' | ' .. A)
 
@@ -567,7 +577,7 @@ H.run(function()
 	H.expect('a stream between two files', titles, all)
 	open_window(EPISODE)
 	H.expect('... told to open in a window', titles, a .. ' | ' .. b)
-	answer(streams[2].token, 'failed')
+	answer_nth(streams, 2, 'failed')
 	H.expect('... which fails: it is back in its place', titles, all)
 	H.eq('... in the playlist too', playlist(), E .. ' | ' .. A .. ' | ' .. C .. ' | ' .. B)
 	H.expect('... a banner says so', function()
@@ -577,10 +587,10 @@ H.run(function()
 	open_window(EPISODE)
 	H.expect('told once more', titles, a .. ' | ' .. b)
 	H.expect('... no answer: back in its place', titles, all, nil, 4)
-	answer(streams[3].token, 'failed')
+	answer_nth(streams, 3, 'failed')
 	H.sleep(0.3)
 	H.eq('... where a late "failed" leaves it', titles(), all)
-	answer(streams[3].token, 'ok')
+	answer_nth(streams, 3, 'ok')
 	H.expect('... a window that opened late after all: it leaves again', titles, a .. ' | ' .. b)
 	add_stream()
 	H.expect('... (queued anew)', count, 3)
@@ -602,9 +612,9 @@ H.run(function()
 	H.expect('... (one to FastStream)', function()
 		return #streams
 	end, 4)
-	answer(file_tokens[told + 1], 'failed')
+	answer_nth(file_tokens, told + 1, 'failed')
 	H.expect('... the first fails', titles, a .. ' | ' .. b)
-	answer(streams[4].token, 'failed')
+	answer_nth(streams, 4, 'failed')
 	H.expect('... and the second: the order is the old one', titles, all)
 
 	-- the two last ones, in either order, and one added meanwhile
@@ -616,11 +626,11 @@ H.run(function()
 		open_window(b)
 		H.expect('both told to open in windows', titles, '')
 		told_files(2)
-		answer(file_tokens[told + first], 'failed')
+		answer_nth(file_tokens, told + first, 'failed')
 		H.expect('... number ' .. first .. ' fails', count, 1)
 		mp.commandv('script-message-to', 'queue', 'add-files', C)
 		H.expect('... another is queued', count, 2)
-		answer(file_tokens[told + 3 - first], 'failed')
+		answer_nth(file_tokens, told + 3 - first, 'failed')
 		H.expect(
 			'... the other fails: the old order, the new one last',
 			titles,
@@ -630,6 +640,30 @@ H.run(function()
 		H.expect('... (that one removed)', titles, a .. ' | ' .. b)
 	end
 
+	-- one whose neighbours are both gone when it comes back: still before what was queued after it
+	local x, late_one = clip('gray', 301), clip('gray', 302)
+	mp.commandv('script-message-to', 'queue', 'clear')
+	mp.commandv('script-message-to', 'queue', 'add-files', x, A, B)
+	H.expect('three files wait', titles, title_of(x) .. ' | ' .. a .. ' | ' .. b)
+	told = #file_tokens
+	open_window(a)
+	mp.commandv('script-message-to', 'queue', 'add-files', late_one)
+	H.expect(
+		'... the middle one is on its way, another is queued',
+		titles,
+		title_of(x) .. ' | ' .. b .. ' | ' .. title_of(late_one)
+	)
+	open_window(b)
+	told_files(2)
+	mp.commandv('script-message-to', 'queue', 'remove', tostring(id_of(title_of(x))))
+	H.expect('... the one before it is removed', titles, title_of(late_one))
+	answer_nth(file_tokens, told + 2, 'ok')
+	answer_nth(file_tokens, told + 1, 'failed')
+	H.expect('... the one after it opened, it fails: before the new one', titles, a .. ' | ' .. title_of(late_one))
+	mp.commandv('script-message-to', 'queue', 'clear')
+	mp.commandv('script-message-to', 'queue', 'add-files', A, B)
+	H.expect('... (two files wait again)', titles, a .. ' | ' .. b)
+
 	-- its first window took too long and it is told once more; then that window opens after all, and the second fails
 	told = #file_tokens
 	open_window(a)
@@ -637,8 +671,8 @@ H.run(function()
 	H.expect('one without an answer comes back', titles, a .. ' | ' .. b, nil, 4)
 	open_window(a)
 	told_files(2)
-	answer(file_tokens[told + 1], 'ok')
-	answer(file_tokens[told + 2], 'failed')
+	answer_nth(file_tokens, told + 1, 'ok')
+	answer_nth(file_tokens, told + 2, 'failed')
 	H.sleep(0.4)
 	H.eq('told once more, the first window opened late: it does not come back', titles(), b)
 	mp.commandv('script-message-to', 'queue', 'clear')
@@ -679,7 +713,7 @@ H.run(function()
 	H.expect('... (told to FastStream)', function()
 		return #streams
 	end, 5)
-	answer(streams[5].token, 'ok')
+	answer_nth(streams, 5, 'ok')
 	H.expect('... which plays here', function()
 		return mp.get_property('path')
 	end, A, nil, 6)
