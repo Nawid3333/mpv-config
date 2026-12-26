@@ -158,4 +158,6 @@ engineering log; `AGENTS.md` holds the current state and is read first).
 - Found on the way: without FastStream's setting (a window with local files only) the queue's countdown died with "bad
   argument #2 to 'tonumber'": `mp.get_property_native` returns the error text as a second value, which `tonumber` takes
   for a base. The queue stopped working at the end of the first video. The test had always set the setting.
+- The test with real Firefox and mpv missed a click on a new setup: the resolution banner above the three choices went
+  while the press was on its way, and they moved up by 80 px. The banners that ask stand above all others now.
 - "Play in a new window" that starts nothing (mpv-single.exe gone or blocked) lost the file; it goes to the queue now.

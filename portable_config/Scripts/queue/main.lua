@@ -18,6 +18,8 @@ local o = {
 	max_items = 50,
 	-- how long the new window may take to open: past that the item goes back into the queue
 	window_seconds = 30,
+	-- seconds without a heartbeat of FastStream's helper before it counts as gone (faststream-episodes.lua)
+	heartbeat_stale = 90,
 	-- the script that opens a file's window; the tests name themselves
 	window_script = 'single_instance',
 }
@@ -31,6 +33,7 @@ local COUNTDOWN_SETTING = 'user-data/faststream/countdown'
 local MAX_COUNTDOWN = 60
 -- FastStream follows this window, and its extension opens a queued stream in a new one
 local CONNECTED, OPENS_QUEUED = 'user-data/faststream/connected', 'user-data/faststream/opens-queued'
+local HEARTBEAT = 'user-data/faststream/heartbeat'
 
 ---@class QueueItem
 ---@field id integer|nil mpv's playlist entry id (nil while it is put back after a replace)
@@ -50,8 +53,8 @@ local stopped_at -- the playlist-pos whose end the user stopped the countdown at
 local panel -- (below) panel.lua's handle
 local last_added -- {id, at}: the panel marks it for a moment
 local shown_next -- what the card showed last as next: {id, path}
-local connected, opens_queued = false, false
-local leaving = {} -- [token] = {item, place, timer}: their new windows are being opened
+local beat_at -- mp.get_time() of the helper's last heartbeat, nil until it sent one
+local leaving = {} -- [token] = {item, place, behind, timer}: their new windows are being opened
 local windows = 0 -- the last one's token
 
 local upcoming -- (below)
@@ -484,16 +487,30 @@ local function remove(id)
 	return item, i
 end
 
---- Whether an item can play in a window of its own: a file always, a stream while FastStream is there to send it.
+--- Whether an item can play in a window of its own: a file always, a stream while FastStream is there to send it. Read
+--- now: a helper that is gone tells no observer.
 ---@param item QueueItem
 ---@return boolean
 local function opens(item)
-	return item.kind == 'file' or (connected and opens_queued)
+	return item.kind == 'file'
+		or (
+			mp.get_property_native(CONNECTED) == true
+			and mp.get_property_native(OPENS_QUEUED) == true
+			and (beat_at == nil or mp.get_time() - beat_at <= o.heartbeat_stale)
+		)
 end
 
+--- Back where it was: before the first one still there that came after it, else at its old place.
 ---@param item QueueItem
 ---@param place integer
-local function put_back(item, place)
+---@param behind table<QueueItem, boolean>
+local function put_back(item, place, behind)
+	for i, other in ipairs(items) do
+		if behind[other] then
+			place = i
+			break
+		end
+	end
 	item.id = nil
 	add(item, place)
 	mp.commandv('script-message-to', 'notify', 'show', 'queue', 'The new window did not open', item.title, '6')
@@ -510,7 +527,7 @@ local function window_done(token, result)
 	leaving[token] = nil
 	gone.timer:kill()
 	if result ~= 'ok' then
-		put_back(gone.item, gone.place)
+		put_back(gone.item, gone.place, gone.behind)
 	end
 	publish()
 end
@@ -529,9 +546,22 @@ local function open_window(id)
 	end
 	windows = windows + 1
 	local token = tostring(windows)
+	local behind = {}
+	for i = place, #items do
+		behind[items[i]] = true
+	end
+	-- one that left before it, from the same place, may come back after it
+	for _, gone in pairs(leaving) do
+		if gone.behind[item] then
+			for other in pairs(behind) do
+				gone.behind[other] = true
+			end
+		end
+	end
 	leaving[token] = {
 		item = item,
 		place = place,
+		behind = behind,
 		timer = mp.add_timeout(o.window_seconds, function()
 			window_done(token, 'failed')
 		end),
@@ -759,13 +789,13 @@ panel = dofile(mp.get_script_directory() .. '/panel.lua')({
 	next = play_upcoming,
 })
 
-mp.observe_property(CONNECTED, 'native', function(_, value)
-	connected = value == true
-	publish()
-end)
-mp.observe_property(OPENS_QUEUED, 'native', function(_, value)
-	opens_queued = value == true
-	publish()
+-- a row's button comes and goes with FastStream
+mp.observe_property(CONNECTED, 'native', publish)
+mp.observe_property(OPENS_QUEUED, 'native', publish)
+mp.observe_property(HEARTBEAT, 'native', function(_, value)
+	if value ~= nil then
+		beat_at = mp.get_time()
+	end
 end)
 
 publish()

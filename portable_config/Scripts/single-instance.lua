@@ -6,6 +6,7 @@
 -- The queue's list opens a file's new window here too.
 
 local mp = require('mp')
+local utils = require('mp.utils')
 local clicks = dofile(mp.command_native({ 'expand-path', '~~/script-modules/banner-click.lua' }))
 local ask = dofile(mp.command_native({ 'expand-path', '~~/script-modules/ask-where.lua' }))
 
@@ -243,6 +244,7 @@ ask_next = function()
 		-- opened twice while this mpv started
 		burst.went = 'here'
 		append_here(burst.files)
+		publish()
 		ask_next()
 	elseif old then
 		burst.old = old
@@ -285,6 +287,12 @@ end
 local function spawn(files, done)
 	local args = { launcher, '--new-window', '--', unpack(files) }
 	spawned = args
+	publish()
+	-- the launcher starts mpv.com beside it, and says nothing here when that is gone
+	if not utils.file_info((launcher:gsub('[^/\\]+$', 'mpv.com'))) then
+		done(false)
+		return
+	end
 	mp.command_native_async({
 		name = 'subprocess',
 		args = args,
@@ -293,7 +301,6 @@ local function spawn(files, done)
 	}, function(ok, res)
 		done(ok and type(res) == 'table' and (res.error_string or '') == '')
 	end)
-	publish()
 end
 
 local function start_window()
@@ -416,7 +423,7 @@ local function open(mode, from, ...)
 		play_here(burst)
 		return
 	end
-	burst.waited = offer ~= nil
+	burst.waited = offer ~= nil or #waiting > 0
 	waiting[#waiting + 1] = burst
 	ask_next()
 	publish()

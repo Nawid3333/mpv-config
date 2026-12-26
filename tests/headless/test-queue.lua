@@ -385,10 +385,14 @@ H.run(function()
 	-- A row's other button: the item plays in a window of its own. This test stands in for the two that open one:
 	-- single-instance.lua for files (queue-window_script), FastStream for streams (which has queue-window_seconds, 2 s).
 	local files, streams = {}, {}
-	local file_window = 'ok' -- what comes of it
+	local file_window = 'ok' -- what comes of it; nil: answered later
+	local file_token
 	mp.register_script_message('new-window', function(file, token)
 		files[#files + 1] = file
-		mp.commandv('script-message-to', 'queue', 'faststream-queue-window-done', token, file_window)
+		file_token = token
+		if file_window then
+			mp.commandv('script-message-to', 'queue', 'faststream-queue-window-done', token, file_window)
+		end
 	end)
 	mp.register_script_message('faststream-queue-window', function(token, url)
 		streams[#streams + 1] = { token = token, url = url }
@@ -514,7 +518,9 @@ H.run(function()
 	)
 	H.click(middle(hit('window', id_of(EPISODE))))
 	H.expect('a click on it: the stream leaves the queue at once', titles, a)
-	H.eq('... FastStream is told which', #streams == 1 and streams[1].url, C)
+	H.expect('... FastStream is told which', function()
+		return #streams == 1 and streams[1].url
+	end, C)
 	H.check('... by a token', type(streams[1].token) == 'string' and streams[1].token ~= '')
 	answer('no-such-token', 'failed')
 	answer(streams[1].token, 'ok')
@@ -542,6 +548,37 @@ H.run(function()
 	H.sleep(0.3)
 	H.eq('... where a late answer leaves it', titles(), all)
 
+	-- two on their way at once, and neither opens: each back where it was
+	file_window = nil
+	open_window(a)
+	open_window(EPISODE)
+	H.expect('two told to open in windows', titles, b)
+	answer(file_token, 'failed')
+	H.expect('... the first fails', titles, a .. ' | ' .. b)
+	H.expect('... the second is told to FastStream', function()
+		return #streams
+	end, 4)
+	answer(streams[4].token, 'failed')
+	H.expect('... and fails too: the order is the old one', titles, all)
+
+	-- FastStream's helper killed hard clears nothing, but its heartbeat stops (stale after 1 s here)
+	mp.set_property_native('user-data/faststream/heartbeat', 1000)
+	hover(EPISODE)
+	H.check("a heartbeat: the stream's button is there", hit('window', id_of(EPISODE)) ~= nil)
+	H.sleep(1.2)
+	hover(b)
+	hover(EPISODE)
+	H.check('it stopped: no button', hit('window', id_of(EPISODE)) == nil and hit('remove', id_of(EPISODE)) ~= nil)
+	open_window(EPISODE)
+	H.sleep(0.3)
+	H.eq('... nor does it leave when told to', titles() .. ' ' .. #streams, all .. ' 4')
+	local beats = 0
+	mp.add_periodic_timer(0.3, function()
+		beats = beats + 1
+		mp.set_property_native('user-data/faststream/heartbeat', 1000 + beats)
+	end)
+	H.sleep(0.5)
+
 	-- its own countdown runs: it goes on for the next one
 	mp.commandv('script-message-to', 'queue', 'move', tostring(id_of(EPISODE)), '1')
 	mp.commandv('seek', '119', 'absolute')
@@ -552,7 +589,7 @@ H.run(function()
 	H.expect('... in a window of its own: it runs for the next one', function()
 		return (queue().countdown or {}).id
 	end, id_of(a), nil, 1)
-	answer(streams[4].token, 'ok')
+	answer(streams[5].token, 'ok')
 	H.expect('... which plays here', function()
 		return mp.get_property('path')
 	end, A, nil, 6)
@@ -564,7 +601,7 @@ H.run(function()
 	hover(EPISODE)
 	local paused = mp.get_property_native('pause')
 	double_click(middle(hit('window', id_of(EPISODE)) or { x = 0, y = 0, w = 0, h = 0 }))
-	H.eq('a double click on the only one opens it once', #streams .. ' ' .. count(), '5 0')
+	H.eq('a double click on the only one opens it once', #streams .. ' ' .. count(), '6 0')
 	H.eq('... and pauses nothing', mp.get_property_native('pause'), paused)
 	H.click(sx, sy)
 	H.eq('... the next click there does', mp.get_property_native('pause'), not paused)

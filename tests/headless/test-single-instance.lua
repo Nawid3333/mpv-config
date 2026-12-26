@@ -8,7 +8,8 @@
 -- stay 4 s here (banner_seconds).
 local H = dofile(debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$') .. 'lib/harness.lua')
 
-local LAUNCHER = H.root .. '/no-such-launcher.exe'
+-- beside mpv.com, which the real one starts
+local LAUNCHER = mp.command_native({ 'expand-path', '~~exe_dir/no-such-launcher.exe' })
 local IDS = { here = 'single-instance', queue = 'single-instance-queue', window = 'single-instance-window' }
 
 -- mpv reports a local path with \ (Windows): compare paths that way
@@ -323,6 +324,25 @@ H.run(function()
 	H.expect('... and queued', queue_files, 'movie | long')
 	mp.commandv('script-message-to', 'queue', 'clear')
 	H.expect('... (the queue cleared again)', queue_files, '')
+
+	-- a launcher without mpv.com beside it opens nothing, and could not say so
+	mp.commandv('script-message-to', 'single_instance', 'open', 'replace', H.root .. '/mpv-single.exe', clip)
+	H.check('a hand-off of a launcher without mpv.com: an offer', H.wait_until(offer, 2))
+	mp.commandv('script-message-to', 'single_instance', 'choose', 'window')
+	H.expect('... no window: the file goes to the queue', queue_files, 'clip', nil, 3)
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('... (the queue cleared again)', queue_files, '')
+
+	-- opened again while it still loads
+	open('replace', new)
+	mp.commandv('script-message-to', 'single_instance', 'choose', 'here')
+	open('replace', new)
+	H.expect('a file opened again while it loads plays', path, norm(new))
+	H.expect('... once, and none waits', function()
+		return state().waiting
+	end, 0)
+	H.check('... unasked', offer() == nil)
+	H.load(before)
 
 	-- one that does not open, with another waiting: that one plays
 	open('replace', H.root .. '/no-such-file.mkv')
