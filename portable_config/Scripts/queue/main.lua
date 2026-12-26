@@ -55,6 +55,7 @@ local last_added -- {id, at}: the panel marks it for a moment
 local shown_next -- what the card showed last as next: {id, path}
 local beat_at -- mp.get_time() of the helper's last heartbeat, nil until it sent one
 local leaving = {} -- [token] = {item, place, behind, timer}: their new windows are being opened
+local late = {} -- [token] = item: back in the queue, as their windows took too long
 local windows = 0 -- the last one's token
 
 local upcoming -- (below)
@@ -520,6 +521,14 @@ end
 local function window_done(token, result)
 	local gone = token and leaving[token]
 	if not token or not gone then
+		-- its window opened after all: here it would play once more
+		local item = token and result == 'ok' and late[token]
+		if token and item then
+			late[token] = nil
+			if item.id and find(item.id) then
+				remove(item.id)
+			end
+		end
 		return
 	end
 	leaving[token] = nil
@@ -561,6 +570,7 @@ local function open_window(id)
 		place = place,
 		behind = behind,
 		timer = mp.add_timeout(o.window_seconds, function()
+			late[token] = item
 			window_done(token, 'failed')
 		end),
 	}

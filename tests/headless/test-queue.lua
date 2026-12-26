@@ -561,9 +561,15 @@ H.run(function()
 	open_window(EPISODE)
 	H.expect('told once more', titles, a .. ' | ' .. b)
 	H.expect('... no answer: back in its place', titles, all, nil, 4)
-	answer(streams[3].token, 'ok')
+	answer(streams[3].token, 'failed')
 	H.sleep(0.3)
-	H.eq('... where a late answer leaves it', titles(), all)
+	H.eq('... where a late "failed" leaves it', titles(), all)
+	answer(streams[3].token, 'ok')
+	H.expect('... a window that opened late after all: it leaves again', titles, a .. ' | ' .. b)
+	add_stream()
+	H.expect('... (queued anew)', count, 3)
+	mp.commandv('script-message-to', 'queue', 'move', tostring(id_of(EPISODE)), '2')
+	H.expect('... (in its place)', titles, all)
 
 	-- two on their way at once, and neither opens: each back where it was
 	file_window = nil
