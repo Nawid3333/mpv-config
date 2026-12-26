@@ -1,6 +1,6 @@
 -- queue/: what plays next, queued from Explorer (single-instance.lua) or by FastStream (the helper's add-stream). The
 -- queue waits right behind the entry that plays, survives a replace of it, counts down at its end like FastStream's
--- autoplay (Space stops it), and the panel bottom right lists it: hover, click, drag, x, Clear.
+-- autoplay (Space stops it), and the panel bottom right lists it: hover, click, drag, new window, x, Clear.
 --
 -- run-tests.ps1 runs this one on a real OSD surface (--vo=sixel): the panel draws and publishes its boxes, the
 -- clicks' targets.
@@ -381,4 +381,178 @@ H.run(function()
 	H.expect('queued on an idle mpv: it plays', function()
 		return mp.get_property('path')
 	end, C, nil, 5)
+
+	-- A row's other button: the item plays in a window of its own. This test stands in for the two that open one:
+	-- single-instance.lua for files (queue-window_script), FastStream for streams (which has queue-window_seconds, 2 s).
+	local files, streams = {}, {}
+	mp.register_script_message('new-window', function(file)
+		files[#files + 1] = file
+	end)
+	mp.register_script_message('faststream-queue-window', function(token, url)
+		streams[#streams + 1] = { token = token, url = url }
+	end)
+	local function opened()
+		return table.concat(files, ' ') .. ' / ' .. #streams
+	end
+	local function answer(token, result)
+		mp.commandv('script-message', 'faststream-queue-window-done', token, result)
+	end
+	local EPISODE = 'Sky Harbor – Episode 8'
+	local function add_stream()
+		mp.commandv(
+			'script-message-to',
+			'queue',
+			'add-stream',
+			C,
+			utils.format_json({ ['force-media-title'] = EPISODE, ['start'] = '1' })
+		)
+	end
+	local function hover(title)
+		H.wait_until(function()
+			return panel().shown == true and (hit('card') or hit('clear')) ~= nil
+		end, 4)
+		if hit('card') then
+			point(middle(hit('card')))
+		end
+		H.wait_until(function()
+			return hit('row', id_of(title)) ~= nil
+		end, 3)
+		local row_hit = hit('row', id_of(title)) or { x = 0, y = 0, w = 0, h = 0 }
+		point(math.floor(row_hit.x + row_hit.w / 4), math.floor(row_hit.y + row_hit.h / 2))
+	end
+	local function open_window(title)
+		mp.commandv('script-message-to', 'queue', 'open-window', tostring(id_of(title)))
+	end
+	local function double_click(x, y)
+		point(x, y)
+		for _ = 1, 2 do
+			mp.commandv('keydown', 'MBTN_LEFT')
+			mp.commandv('keyup', 'MBTN_LEFT')
+			H.sleep(0.08)
+		end
+		H.sleep(0.6)
+	end
+	local E = clip('orange', 120)
+	local a, b = title_of(A), title_of(B)
+	H.load(E)
+	mp.set_property_native('user-data/faststream/countdown', 2)
+	mp.commandv('script-message-to', 'queue', 'add-files', A, B)
+	add_stream()
+	H.expect('three queued for a new window', titles, a .. ' | ' .. b .. ' | ' .. EPISODE)
+
+	hover(EPISODE)
+	H.check("a stream's row without FastStream has its x", hit('remove', id_of(EPISODE)) ~= nil)
+	H.check('... and no button for a new window', hit('window') == nil)
+	open_window(EPISODE)
+	H.sleep(0.3)
+	H.eq('... nor does it leave when told to', opened() .. ' ' .. count(), ' / 0 3')
+
+	hover(b)
+	local own, x_box = hit('window', id_of(b)), hit('remove', id_of(b))
+	if not H.check("a file's row has it", own and x_box, utils.format_json(panel())) then
+		return
+	end
+	H.check('... left of the x, not touching it', own.x + own.w < x_box.x and own.y == x_box.y and own.w == x_box.w)
+	local ox, oy = middle(own)
+	point(ox, oy)
+	mp.commandv('keydown', 'MBTN_LEFT')
+	H.sleep(0.1)
+	for step = 1, 4 do
+		mp.commandv('mouse', tostring(ox), tostring(math.floor(oy - step * own.h / 3)))
+		H.sleep(0.08)
+	end
+	mp.commandv('keyup', 'MBTN_LEFT')
+	H.sleep(0.4)
+	H.eq('a press on it that moves away drags no row', titles(), a .. ' | ' .. b .. ' | ' .. EPISODE)
+	H.eq('... and opens nothing', opened(), ' / 0')
+	point(ox, oy)
+	mp.commandv('keydown', 'MBTN_LEFT')
+	H.sleep(0.1)
+	point(ox - 2 * own.w, oy)
+	mp.commandv('keyup', 'MBTN_LEFT')
+	H.sleep(0.4)
+	H.eq('... nor, let go on its own row, plays it', mp.get_property('path') .. ' ' .. count(), E .. ' 3')
+
+	-- the row above moves under the pointer as this one goes: a double click's second press is not for it
+	double_click(ox, oy)
+	H.eq("a double click on it hands the file to single-instance.lua's new-window, once", opened(), B .. ' / 0')
+	H.eq('... it left the queue', titles(), a .. ' | ' .. EPISODE)
+	H.eq('... and the playlist', playlist(), E .. ' | ' .. A .. ' | ' .. C)
+	H.eq('... what plays plays on', mp.get_property('path'), E)
+
+	mp.set_property_native('user-data/faststream/connected', true)
+	hover(EPISODE)
+	H.check('FastStream there, but one that opens none: no button on a stream', hit('window') == nil)
+	mp.set_property_native('user-data/faststream/opens-queued', true)
+	H.check(
+		'one that does: the button',
+		H.wait_until(function()
+			return hit('window', id_of(EPISODE)) ~= nil
+		end, 2)
+	)
+	H.click(middle(hit('window', id_of(EPISODE))))
+	H.expect('a click on it: the stream leaves the queue at once', titles, a)
+	H.eq('... FastStream is told which', #streams == 1 and streams[1].url, C)
+	H.check('... by a token', type(streams[1].token) == 'string' and streams[1].token ~= '')
+	answer('no-such-token', 'failed')
+	answer(streams[1].token, 'ok')
+	H.sleep(2.4)
+	H.eq('... its window opened: it does not come back', playlist(), E .. ' | ' .. A)
+
+	-- one that does not open: back between the two others
+	add_stream()
+	mp.commandv('script-message-to', 'queue', 'add-files', B)
+	local all = a .. ' | ' .. EPISODE .. ' | ' .. b
+	H.expect('a stream between two files', titles, all)
+	open_window(EPISODE)
+	H.expect('... told to open in a window', titles, a .. ' | ' .. b)
+	answer(streams[2].token, 'failed')
+	H.expect('... which fails: it is back in its place', titles, all)
+	H.eq('... in the playlist too', playlist(), E .. ' | ' .. A .. ' | ' .. C .. ' | ' .. B)
+	H.expect('... a banner says so', function()
+		return (card('queue') or {}).title
+	end, 'The new window did not open')
+
+	open_window(EPISODE)
+	H.expect('told once more', titles, a .. ' | ' .. b)
+	H.expect('... no answer: back in its place', titles, all, nil, 4)
+	answer(streams[3].token, 'ok')
+	H.sleep(0.3)
+	H.eq('... where a late answer leaves it', titles(), all)
+
+	-- its own countdown runs: it goes on for the next one
+	mp.commandv('script-message-to', 'queue', 'move', tostring(id_of(EPISODE)), '1')
+	mp.commandv('seek', '119', 'absolute')
+	H.expect('the countdown runs for the stream', function()
+		return (queue().countdown or {}).id
+	end, id_of(EPISODE), nil, 6)
+	open_window(EPISODE)
+	H.expect('... in a window of its own: it runs for the next one', function()
+		return (queue().countdown or {}).id
+	end, id_of(a), nil, 1)
+	answer(streams[4].token, 'ok')
+	H.expect('... which plays here', function()
+		return mp.get_property('path')
+	end, A, nil, 6)
+	mp.commandv('script-message-to', 'queue', 'clear')
+	H.expect('cleared', count, 0)
+
+	-- the only one: the panel goes with it, and a double click's second press is not the video's
+	add_stream()
+	hover(EPISODE)
+	local paused = mp.get_property_native('pause')
+	double_click(middle(hit('window', id_of(EPISODE)) or { x = 0, y = 0, w = 0, h = 0 }))
+	H.eq('a double click on the only one opens it once', #streams .. ' ' .. count(), '5 0')
+	H.eq('... and pauses nothing', mp.get_property_native('pause'), paused)
+	H.click(sx, sy)
+	H.eq('... the next click there does', mp.get_property_native('pause'), not paused)
+	-- nothing plays any more when it comes back: it plays here
+	mp.commandv('stop')
+	H.expect('mpv stopped meanwhile', function()
+		return mp.get_property_native('idle-active')
+	end, true, nil, 3)
+	H.expect('... and no window opened: the stream plays here', function()
+		return mp.get_property('path')
+	end, C, nil, 5)
+	H.eq('... with its own options', mp.get_property('media-title'), EPISODE)
 end)

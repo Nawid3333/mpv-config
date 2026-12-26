@@ -2902,7 +2902,10 @@ $HeadlessTests = @(
     # FastStream's offer on the same surface; a long clip plays on under the banners
     @{ Name = 'faststream-offer'; Phases = @(@{ Script = 'headless/test-faststream-offer.lua'; File = 'long/long.mkv'; Args = $RealOsd + @('--vf=fps=2') }) }
     # the queue behind what plays and its panel bottom right, on the same surface (the panel's boxes are the targets)
-    @{ Name = 'queue'; Phases = @(@{ Script = 'headless/test-queue.lua'; File = $RealOsdClip; Args = $RealOsd + @('--vf=fps=2') }) }
+    @{ Name = 'queue'; Phases = @(@{ Script = 'headless/test-queue.lua'; File = $RealOsdClip
+            Args = $RealOsd + @('--vf=fps=2', '--script-opts-append=queue-window_seconds=2', '--script-opts-append=queue-window_script=test_queue')
+        })
+    }
     # the Up next card for the playlist's next local file: its picture comes from a hidden mpv (queue/picture.lua)
     @{ Name = 'up-next'; Phases = @(@{ Script = 'headless/test-up-next.lua'; File = 'autoload/episode1.mkv'; Args = $RealOsd + @('--vf=fps=2') }) }
     # picture: uosc's bar on a real OSD surface over a clip of one colour, read by pixels
@@ -3099,6 +3102,8 @@ $ShardSeconds = @{
     'settings' = 7.8
     'shader-cache' = 44.5
     'sharpness-memory' = 1.4
+    # not measured on CI: its time here, mostly waits
+    'queue' = 30
     'single-instance' = 8.1
     'source-info-idle' = 1.4
     'source-info' = 2.0
