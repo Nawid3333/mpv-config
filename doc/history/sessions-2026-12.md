@@ -164,3 +164,6 @@ engineering log; `AGENTS.md` holds the current state and is read first).
 - The test with real Firefox and mpv missed a click on a new setup: the resolution banner above the three choices went
   while the press was on its way, and they moved up by 80 px. The banners that ask stand above all others now.
 - "Play in a new window" that starts nothing (mpv-single.exe gone or blocked) lost the file; it goes to the queue now.
+- Two reviews (CodeRabbit twice, Codex twice) found the rest: the old order in the queue whichever window fails first, a
+  window that opened after its time was up (the item leaves the queue again), a button only while FastStream's helper is
+  alive.
