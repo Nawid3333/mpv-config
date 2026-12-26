@@ -504,7 +504,7 @@ end
 ---@param result string|nil "ok": its new window opens
 local function window_done(token, result)
 	local gone = token and leaving[token]
-	if not gone then
+	if not token or not gone then
 		return
 	end
 	leaving[token] = nil
