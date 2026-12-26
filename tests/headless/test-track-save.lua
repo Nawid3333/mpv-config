@@ -5,8 +5,9 @@
 -- taken already, a track that is gone, mpv's recorder when there is no ffmpeg or it fails, and a save stopped.
 -- From mpv's buffer (a stream's playing track; buffer_local makes the local file count as one): the same packets as
 -- ffmpeg's copy, a wait for a buffer not whole yet, a download instead when it never will be, a stop while waiting,
--- an mp4 whose text subtitles Matroska cannot hold.
-local H = dofile(debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$') .. 'lib/harness.lua')
+-- an mp4 whose text subtitles Matroska cannot hold. Over HTTP: a download the server ends early.
+local TESTS = debug.getinfo(1, 'S').source:match('^@(.*[/\\])[^/\\]+[/\\][^/\\]+$')
+local H = dofile(TESTS .. 'lib/harness.lua')
 local utils = require('mp.utils')
 
 local folder = mp.get_opt('track_save-folder')
@@ -476,7 +477,63 @@ H.run(function()
 	mp.set_property('cache', cache_was)
 	os.remove(mp4)
 
-	-- 11. stopped: an endless source (only mpv opens av://) - the save runs until stopped, its partial file goes
+	-- 11. a download the server ends early, of a track that does not play: the rest is asked for again; when it never
+	-- comes, what came is kept and the save says where it ends (it was "Saved" and nothing more)
+	local port_file = utils.join_path(folder, 'port.txt')
+	local server = mp.command_native_async({
+		name = 'subprocess',
+		args = {
+			'powershell.exe',
+			'-NoProfile',
+			'-NonInteractive',
+			'-ExecutionPolicy',
+			'Bypass',
+			'-File',
+			TESTS .. 'lib/breaking-server.ps1',
+			'-Media',
+			box,
+			'-PortFile',
+			port_file,
+		},
+		playback_only = false,
+	}, function() end)
+	H.wait_until(function()
+		return read(port_file):match('^%d+$') ~= nil
+	end, 20)
+	local agent = mp.get_property('user-agent')
+	mp.set_property('aid', '2')
+	H.load('http://127.0.0.1:' .. read(port_file) .. '/film.mkv')
+	mp.set_property_native('pause', true)
+	local whole = packets(utils.join_path(folder, 'Film #1 Gr\195\188sse.audio.eng.mka'))
+	mp.set_property('user-agent', 'breaks')
+	last = save('audio', 1, 30)
+	got = packets(last.file or '')
+	H.check(
+		'a stream that breaks off: the rest is fetched, the same packets as from the file',
+		last.ok
+			and last.backend == 'ffmpeg'
+			and not last.reached
+			and #whole > 300
+			and table.concat(got) == table.concat(whole),
+		utils.to_string(last) .. ' ' .. #got .. ' of ' .. #whole .. ' packets'
+	)
+	mp.set_property('user-agent', 'gone')
+	last = save('audio', 1, 40)
+	duration = select(2, probe(last.file or ''))
+	H.check(
+		'... whose rest never comes: kept, and said where it ends',
+		last.ok
+			and last.backend == 'ffmpeg'
+			and duration
+			and duration < 6
+			and math.abs((last.reached or 0) - duration) < 0.5,
+		utils.to_string(last) .. ', the file ends at ' .. tostring(duration)
+	)
+	mp.set_property('user-agent', agent)
+	mp.set_property('aid', 'auto')
+	mp.abort_async_command(server)
+
+	-- 12. stopped: an endless source (only mpv opens av://) - the save runs until stopped, its partial file goes
 	H.load('av://lavfi:sine=frequency=440,arealtime')
 	before = done()
 	mp.commandv('script-message-to', 'track_save', 'save', 'audio', '1')
