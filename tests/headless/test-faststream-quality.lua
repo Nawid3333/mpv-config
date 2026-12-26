@@ -483,6 +483,20 @@ H.run(function()
 	H.sleep(0.5)
 	H.check('the stream is opened again', H.load(unanswered))
 	pick_unanswered()
+	asked_for = nil
+	activate('pick:ab12-1-2')
+	H.sleep(0.3)
+	H.eq('picked again while the answer is out, nothing more is asked', asked_for, nil)
+	-- the same address opened anew is another viewing: an answer from before loads nothing over it
+	H.check('its video is opened anew before the answer', H.load(unanswered))
+	local before_reopened = last_load()
+	mp.commandv('script-message', 'faststream-quality-file', 'ab12-1-2', prefix .. stem .. '_reopened')
+	H.expect('its row has the file', function()
+		local row = (mp.get_property_native('user-data/faststream-quality/list') or {})[2]
+		return row and row.url
+	end, prefix .. stem .. '_reopened', nil, 3)
+	H.sleep(0.3)
+	H.eq('and it is not loaded', last_load(), before_reopened)
 	mp.set_property_native('user-data/faststream/connected', false)
 
 	-- a label a web page wrote in another script: the badge is cut between whole UTF-8

@@ -532,8 +532,11 @@ local function forget_asked()
 end
 
 --- Asks FastStream for the file of an entry only the page's player can switch to; the video plays on until it comes.
+--- Picked again before that, it waits on: an answer names the entry alone, and an empty one would end the second wait.
 ---@param entry table
 local function ask_page(entry)
+	local waiting = asked and asked.pick == entry.pick and not asked.over
+	forget_asked()
 	asked = {
 		pick = entry.pick,
 		timer = mp.add_timeout(opts.ask_seconds, function()
@@ -541,7 +544,9 @@ local function ask_page(entry)
 			not_switched('no answer from the page')
 		end),
 	}
-	mp.commandv('script-message', PICK_MESSAGE, entry.pick)
+	if not waiting then
+		mp.commandv('script-message', PICK_MESSAGE, entry.pick)
+	end
 end
 
 -- Only for the entry asked for. FastStream says itself why the page did not switch.
@@ -580,14 +585,14 @@ local function choose(value)
 	if not entry or index == state.current or not loaded then
 		return
 	end
+	if entry.pick and not entry.url then
+		ask_page(entry)
+		return
+	end
 	-- the latest pick counts
 	forget_asked()
 	if entry.url then
 		switch_file(entry.url)
-		return
-	end
-	if entry.pick then
-		ask_page(entry)
 		return
 	end
 	-- file-local, as the edition: a track id is this file's own, and `vid` itself stays
