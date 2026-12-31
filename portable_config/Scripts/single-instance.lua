@@ -20,11 +20,15 @@ local BANNERS = { here = 'single-instance', queue = 'single-instance-queue', win
 local STATE = 'user-data/single-instance'
 -- a title in a banner's detail line, in bytes
 local TITLE_BYTES = 50
--- files opened together come over about a second: the launchers take turns (mpv-single.cs TogetherMs)
+-- files opened together come in one hand-off; one whose launcher came late follows within a second (mpv-single.cs
+-- TogetherMs)
 local BURST_SECONDS = 1
 
 -- how long a file loaded here may take to play before the next one is asked about all the same
 local START_SECONDS = 2
+
+-- how long autoload.lua gets to hear that its option changed, before the file starts
+local HEAR_SECONDS = 0.03
 
 ---@class Burst files opened together
 ---@field files string[]
@@ -42,6 +46,8 @@ local coming -- {path, timer}: loaded here, not playing yet
 local expiry -- the timer that ends the offer with its banners
 local switch -- the timer that ends it once the ask-where button is off
 local banners -- (below) their clicks (banner-click.lua)
+local marked = {} ---@type string[] the files of the playlist that is a selection marked in Explorer
+local folder_off = false -- autoload.lua is switched off for it
 local last_open = 0 -- mp.get_time() of the last hand-off
 local launcher = mp.command_native({ 'expand-path', '~~exe_dir/mpv-single.exe' })
 local spawned
@@ -201,6 +207,7 @@ end
 ---@param burst Burst
 local function play_here(burst)
 	burst.went = 'here'
+	marked = #burst.files > 1 and { unpack(burst.files) } or {}
 	if coming then
 		coming.timer:kill()
 	end
@@ -224,6 +231,9 @@ local function append_here(files)
 		queued_here[i] = entry.filename
 	end
 	for _, file in ipairs(files) do
+		if marked[1] then
+			marked[#marked + 1] = file
+		end
 		if not listed(queued_here, file) then
 			mp.commandv('loadfile', file, 'append')
 		end
@@ -464,6 +474,44 @@ local function new_window(file, token)
 end
 
 banners = clicks.new('single-instance-click', BANNERS, choose)
+
+--- Whether the playlist is a selection marked in Explorer: several files, one of them at least.
+---@return boolean
+local function plays_marked()
+	local list = mp.get_property_native('playlist') or {}
+	if #list > 1 and marked[1] then
+		for _, entry in ipairs(list) do
+			if listed(marked, entry.filename) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+-- Files marked together are the whole playlist. autoload.lua leaves a playlist alone only in a window where it has
+-- added no folder yet; after that it adds what it has not added before (the other songs beside a video, a file new in
+-- the folder), so it is switched off for as long as one of the marked files is listed. The hook holds the file back
+-- until autoload.lua has heard it (it adds at start-file).
+mp.add_hook('on_before_start_file', 50, function(hook)
+	local off = plays_marked()
+	if not off then
+		marked = {}
+	end
+	if off == folder_off then
+		return
+	end
+	folder_off = off
+	if off then
+		mp.commandv('change-list', 'script-opts', 'append', 'autoload-disabled=yes')
+	else
+		mp.commandv('change-list', 'script-opts', 'remove', 'autoload-disabled')
+	end
+	hook:defer()
+	mp.add_timeout(HEAR_SECONDS, function()
+		hook:cont()
+	end)
+end)
 
 mp.register_event('file-loaded', function()
 	if coming and same(mp.get_property('path'), coming.path) then

@@ -18,17 +18,19 @@
 // cannot start in it, and mpv ends the file. An mpv without the script (an
 // older config, a test) gets plain loadfile commands.
 //
-// Several files opened at once: Explorer starts one launcher per selected
-// file, all within a few milliseconds. Each found no pipe yet and started its
-// own mpv - three files, three windows - and had the race been won, each
-// "replace" would have left only the last file. The launchers take turns
-// through a named mutex; the one that starts mpv keeps it until mpv's pipe
-// answers, and every launcher keeps it HoldMs after its file went out. A
-// launcher started within TogetherMs of the one before it (each notes its
-// start time and the pipe it used in a small shared memory block) was opened
-// together with it and appends its file to that pipe's playlist; one opened
-// later picks its window anew and replaces what plays - also while an mpv is
-// still starting.
+// Several files marked in Explorer and opened: Explorer starts one launcher per
+// file, one after the other within milliseconds (100 files: 0.7 s, at most 35 ms
+// apart with every core busy, measured 2026-12-31), and the launchers run in any
+// order. The first to run collects the files of the others in a small shared
+// memory block, until every launcher started with it has brought its file and
+// QuietMs have passed since the last one started. Then it opens them all in one
+// go, in Explorer's order: one mpv, one playlist of exactly the marked files (a
+// file alone gets its folder behind it, autoload.lua). A launcher that comes
+// after that, but within TogetherMs of the one before it, still appends its file
+// there; one opened later picks its window anew and replaces what plays - also
+// while an mpv is still starting. Without the registration's MultiSelectModel
+// Explorer opens at most 15 marked files, with it 100; past that it offers no
+// Open at all (measured as well).
 //
 // The window raised after a hand-off is the one of the mpv behind the pipe
 // (GetNamedPipeServerProcessId), not the first process named mpv with a window,
@@ -120,27 +122,33 @@ static class MpvSingle
     static readonly string PipePrefix = Environment.GetEnvironmentVariable("MPV_SINGLE_PIPE_PREFIX") ?? "mpv-single";
     // the Lua script that takes the hand-off (single-instance.lua)
     const string ScriptName = "single_instance";
-    // per Windows session, like the pipes' users
-    const string GateName = "Local\\mpv-single-launch";
-    // the burst: [0,8) the start time of the launcher before this one, [8,10)
-    // the length of the pipe name it used, then the name in UTF-16, then 1 if
-    // it was opened with Ctrl held. It exists while a launcher runs, and HoldMs
-    // keeps one running through a burst.
-    const string BurstName = "Local\\mpv-single-burst";
-    const int BurstNameChars = 64;
-    const int BurstCtrlAt = 10 + 2 * BurstNameChars;
-    // A burst of 15 files (Explorer's most) takes its last launcher about 11 s
-    // to get the gate; one that waits longer than this gives its file its own
-    // mpv rather than race the others for the playlist.
+    // Two locks and the burst, per Windows session; named after the pipes, so the
+    // tests' launchers share nothing with the owner's. The first lock is held for
+    // moments, around the burst; the second while a burst is opened.
+    static readonly string BurstLock = "Local\\" + PipePrefix + "-launch";
+    static readonly string OpenLock = "Local\\" + PipePrefix + "-open";
+    static readonly string BurstName = "Local\\" + PipePrefix + "-marked";
+    // a launcher that waits longer than this for a lock gives its file its own
+    // mpv rather than race the others for the playlist
     const int GateWaitMs = 60000;
-    // launchers started this close together were opened together (Explorer
-    // starts one per selected file within milliseconds)
+    // launchers started this close together were opened together
     const int TogetherMs = 1000;
-    // how long a launcher keeps the gate (and the burst) after its file went
-    // out, so the rest of a burst still finds them
+    // a burst is complete when none was started for this long: over twice the longest
+    // gap measured, and what opening a single file waits at most
+    const int QuietMs = 80;
+    // ... once a second one has come: no single file waits for this
+    const int BurstQuietMs = 250;
+    // how long the first launcher waits for one that was started with it but has
+    // not brought its file (a busy PC took 4 s to run the last of 100)
+    const int StragglerMs = 10000;
+    // how long a launcher stays after its files went out, so that one of the same
+    // burst that comes late still finds where they went
     const int HoldMs = 700;
     // how long the launcher that started mpv waits for mpv's pipe
-    const int PipeWaitMs = 8000;
+    const int PipeWaitMs = 20000;
+    // how long a file waits for the pipe of the mpv its burst went to, which is
+    // there or about to be; any other mpv is asked only if it is there at once
+    const int BurstPipeMs = 3000;
     // how long an mpv may take to answer a request on its pipe; one that does
     // not answer is busy or hung, and gets no file
     const int ReplyMs = 1500;
@@ -194,42 +202,34 @@ static class MpvSingle
 
         bool ctrlHeld = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0 ||
             Environment.GetEnvironmentVariable("MPV_SINGLE_CTRL") == "1";
-        using (var gate = new Mutex(false, GateName))
-        using (var burstMap = MemoryMappedFile.CreateOrOpen(BurstName, BurstCtrlAt + 1))
-        using (var burst = burstMap.CreateViewAccessor())
+        long started = Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
+        using (var burst = new Burst(BurstName, BurstLock))
+        using (var opening = new Mutex(false, OpenLock))
         {
+            long newest = started;
+            Burst.Role role = burst.Join(files, started, ctrlHeld);
+            if (role == Burst.Role.Joined)
+                return;
+            if (role == Burst.Role.First)
+                files = burst.Collect(out started, out newest);
+            if (role == Burst.Role.None || !Take(opening, GateWaitMs))
+            {
+                // others still hold the lock: neither the burst nor a running mpv's
+                // playlist is this one's to touch
+                LaunchNewInstance(mpvCom, files, null, NewPipeName());
+                return;
+            }
             try
             {
-                if (!gate.WaitOne(GateWaitMs))
-                {
-                    // the launchers before it still hold the gate: neither the burst
-                    // nor a running mpv's playlist is this one's to touch
-                    LaunchNewInstance(mpvCom, files, null, NewPipeName());
-                    return;
-                }
-            }
-            catch (AbandonedMutexException)
-            {
-                // a launcher that held it died: the gate is ours now
-            }
-            try
-            {
-                long started = Process.GetCurrentProcess().StartTime.ToUniversalTime().Ticks;
-                long before = burst.ReadInt64(0);
-                string burstPipe = ReadBurstPipe(burst);
-                bool burstCtrl = burst.ReadByte(BurstCtrlAt) != 0;
-                burst.Write(0, started);
+                int server = 0;
+                string target = null;
                 // A Ctrl file joins only a burst opened with Ctrl (its new window), a
                 // plain file only a plain one: a file Ctrl-opened right after another
                 // was opened gets a new window, not the other's playlist.
-                bool together = before != 0 && burstPipe != null && burstCtrl == ctrlHeld &&
-                    Math.Abs(started - before) <= TimeSpan.FromMilliseconds(TogetherMs).Ticks;
-
-                int server = 0;
-                string target = null;
-                if (together && HandOff(burstPipe, files, "append", launcher, out server))
-                    target = burstPipe;
-                // Ctrl: a new window for this file (the rest of its burst joins it above)
+                string before = burst.PipeBefore(started, ctrlHeld);
+                if (before != null && HandOff(before, files, "append", launcher, out server))
+                    target = before;
+                // Ctrl: a new window for these files
                 if (target == null && !ctrlHeld)
                 {
                     string found = FindTarget();
@@ -238,7 +238,7 @@ static class MpvSingle
                 }
                 if (target != null)
                 {
-                    WriteBurstPipe(burst, target, ctrlHeld);
+                    burst.Went(target, ctrlHeld, newest);
                     // Handing the playlist to the running mpv is only half the job.
                     // Without this the file starts playing behind whatever window the
                     // user was looking at, which reads as "nothing happened". mpv's
@@ -250,38 +250,312 @@ static class MpvSingle
                 else
                 {
                     string pipe = NewPipeName();
-                    WriteBurstPipe(burst, pipe, ctrlHeld);
+                    burst.Went(pipe, ctrlHeld, newest);
                     WaitForPipe(LaunchNewInstance(mpvCom, files, null, pipe), pipe);
+                    // what did not fit on mpv's command line
+                    string[] rest = Rest(files);
+                    if (rest.Length > 0)
+                        HandOff(pipe, rest, "append", launcher, out server);
                 }
-                Thread.Sleep(HoldMs);
             }
             finally
             {
-                gate.ReleaseMutex();
+                opening.ReleaseMutex();
+            }
+            Thread.Sleep(HoldMs);
+        }
+    }
+
+    static bool Take(Mutex mutex, int ms)
+    {
+        try
+        {
+            return mutex.WaitOne(ms);
+        }
+        catch (AbandonedMutexException)
+        {
+            // a launcher that held it died: it is ours now
+            return true;
+        }
+    }
+
+    // The files opened together, in memory the launchers share. It exists while one
+    // of them runs. All numbers are at fixed places, the files one after the other
+    // from FilesAt: process id, start time, how many files, each a length and UTF-16.
+    sealed class Burst : IDisposable
+    {
+        public enum Role { None, First, Joined }
+
+        // 100 files (Explorer's most) with the longest path Windows has
+        const int Size = 8 * 1024 * 1024;
+        const int CollectorAt = 0; // process id of the launcher that collects, 0: none does
+        const int CtrlAt = 4;
+        const int CountAt = 8;
+        const int EndAt = 12;
+        const int NewestAt = 16; // start time of the last launcher of the burst being collected
+        const int WentNewestAt = 24; // ... of the one that went out last, and where it went
+        const int WentCtrlAt = 32;
+        const int WentPipeAt = 36;
+        const int PipeChars = 64;
+        const int FilesAt = 256;
+
+        readonly MemoryMappedFile map;
+        readonly MemoryMappedViewAccessor view;
+        readonly Mutex gate;
+        readonly int self = Process.GetCurrentProcess().Id;
+
+        public Burst(string name, string lockName)
+        {
+            gate = new Mutex(false, lockName);
+            map = MemoryMappedFile.CreateOrOpen(name, Size);
+            view = map.CreateViewAccessor();
+        }
+
+        public void Dispose()
+        {
+            view.Dispose();
+            map.Dispose();
+            gate.Dispose();
+        }
+
+        static bool Together(long a, long b)
+        {
+            return Math.Abs(a - b) <= TimeSpan.FromMilliseconds(TogetherMs).Ticks;
+        }
+
+        // Brings this launcher's files into the burst: First collects it, Joined is
+        // done, None got no turn.
+        public Role Join(string[] files, long started, bool ctrl)
+        {
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < GateWaitMs)
+            {
+                if (!Take(gate, GateWaitMs))
+                    return Role.None;
+                try
+                {
+                    int collector = view.ReadInt32(CollectorAt);
+                    bool collecting = collector != 0;
+                    if (!collecting)
+                    {
+                        view.Write(CountAt, 0);
+                        view.Write(EndAt, FilesAt);
+                        view.Write(CtrlAt, ctrl ? 1 : 0);
+                        view.Write(NewestAt, started);
+                    }
+                    else if ((view.ReadInt32(CtrlAt) != 0) != ctrl || !Together(started, view.ReadInt64(NewestAt)))
+                        // another burst: this one's turn comes when that one is collected
+                        collecting = Runs(collector);
+                    else
+                        collecting = false;
+                    if (!collecting)
+                    {
+                        if (!Add(files, started))
+                            return Role.None;
+                        view.Write(NewestAt, Math.Max(started, view.ReadInt64(NewestAt)));
+                        // one that died collecting: its files are still here
+                        if (collector != 0 && Runs(collector))
+                            return Role.Joined;
+                        view.Write(CollectorAt, self);
+                        return Role.First;
+                    }
+                }
+                finally
+                {
+                    gate.ReleaseMutex();
+                }
+                Thread.Sleep(20);
+            }
+            return Role.None;
+        }
+
+        static bool Runs(int id)
+        {
+            try
+            {
+                using (var p = Process.GetProcessById(id))
+                    return !p.HasExited;
+            }
+            catch
+            {
+                return false;
             }
         }
+
+        bool Add(string[] files, long started)
+        {
+            int at = view.ReadInt32(EndAt);
+            int need = 16;
+            foreach (string f in files)
+                need += 4 + 2 * f.Length;
+            if (at + need > Size)
+                return false;
+            view.Write(at, self);
+            view.Write(at + 4, started);
+            view.Write(at + 12, files.Length);
+            at += 16;
+            foreach (string f in files)
+            {
+                view.Write(at, f.Length);
+                view.WriteArray(at + 4, f.ToCharArray(), 0, f.Length);
+                at += 4 + 2 * f.Length;
+            }
+            view.Write(EndAt, at);
+            view.Write(CountAt, view.ReadInt32(CountAt) + 1);
+            return true;
+        }
+
+        // Waits until the burst is complete and takes it, in Explorer's order; first
+        // and last: the start times of its first and last launcher.
+        public string[] Collect(out long first, out long last)
+        {
+            var clock = Stopwatch.StartNew();
+            int had = 0;
+            bool complete = false;
+            while (true)
+            {
+                var here = new HashSet<int>();
+                long[] starts;
+                string[][] files;
+                Take(gate, GateWaitMs);
+                try
+                {
+                    int count = ReadAll(here, out starts, out files);
+                    last = view.ReadInt64(NewestAt);
+                    if (complete && count == had)
+                    {
+                        view.Write(CollectorAt, 0);
+                        return InOrder(starts, files, out first);
+                    }
+                    if (count != had)
+                        clock.Restart();
+                    had = count;
+                }
+                finally
+                {
+                    gate.ReleaseMutex();
+                }
+                // looked for without the lock: the others need it to bring their files
+                int quiet = had > 1 ? BurstQuietMs : QuietMs;
+                complete = DateTime.UtcNow.Ticks - last >= TimeSpan.FromMilliseconds(quiet).Ticks &&
+                    (clock.ElapsedMilliseconds >= StragglerMs || !OthersToCome(here, last));
+                if (!complete)
+                    Thread.Sleep(10);
+            }
+        }
+
+        // whether a launcher started with this burst has not brought its file yet
+        static bool OthersToCome(HashSet<int> here, long newest)
+        {
+            using (var me = Process.GetCurrentProcess())
+                foreach (var p in Process.GetProcessesByName(me.ProcessName))
+                    using (p)
+                    {
+                        try
+                        {
+                            if (!here.Contains(p.Id) && p.SessionId == me.SessionId && !p.HasExited &&
+                                Together(p.StartTime.ToUniversalTime().Ticks, newest))
+                                return true;
+                        }
+                        catch
+                        {
+                            // it ended meanwhile
+                        }
+                    }
+            return false;
+        }
+
+        int ReadAll(HashSet<int> ids, out long[] starts, out string[][] files)
+        {
+            int count = view.ReadInt32(CountAt);
+            starts = new long[count];
+            files = new string[count][];
+            int at = FilesAt;
+            for (int i = 0; i < count; i++)
+            {
+                ids.Add(view.ReadInt32(at));
+                starts[i] = view.ReadInt64(at + 4);
+                files[i] = new string[view.ReadInt32(at + 12)];
+                at += 16;
+                for (int k = 0; k < files[i].Length; k++)
+                {
+                    var name = new char[view.ReadInt32(at)];
+                    view.ReadArray(at + 4, name, 0, name.Length);
+                    files[i][k] = new string(name);
+                    at += 4 + 2 * name.Length;
+                }
+            }
+            return count;
+        }
+
+        static string[] InOrder(long[] starts, string[][] files, out long first)
+        {
+            Array.Sort(starts, files);
+            first = starts[0];
+            var all = new List<string>();
+            foreach (var f in files)
+                all.AddRange(f);
+            // one launcher that got several files at once was given their order
+            return all.Count == files.Length ? AsShown(all.ToArray()) : all.ToArray();
+        }
+
+        // The pipe the last burst went to, when a launcher started then belongs to it.
+        public string PipeBefore(long started, bool ctrl)
+        {
+            int n = view.ReadUInt16(WentPipeAt);
+            if (n == 0 || n > PipeChars || (view.ReadInt32(WentCtrlAt) != 0) != ctrl ||
+                !Together(started, view.ReadInt64(WentNewestAt)))
+                return null;
+            var name = new char[n];
+            view.ReadArray(WentPipeAt + 2, name, 0, n);
+            return new string(name);
+        }
+
+        // Under the opening lock, as PipeBefore: where this launcher's burst goes.
+        public void Went(string pipe, bool ctrl, long newest)
+        {
+            view.Write(WentNewestAt, newest);
+            view.Write(WentCtrlAt, ctrl ? 1 : 0);
+            view.Write(WentPipeAt, (ushort)pipe.Length);
+            view.WriteArray(WentPipeAt + 2, pipe.ToCharArray(), 0, pipe.Length);
+        }
+    }
+
+    [DllImport("shlwapi.dll", CharSet = CharSet.Unicode)]
+    static extern int StrCmpLogicalW(string a, string b);
+
+    // Explorer hands the marked files over from the focused one on - after marking
+    // downwards that is the last - and around: 5 8 2. Where the names show that the
+    // window sorts by name (either way, extensions shown or hidden), they go back to
+    // the order it shows: 2 5 8. Sorted by anything else they stay as they came.
+    static string[] AsShown(string[] files)
+    {
+        int n = files.Length;
+        foreach (bool extension in new[] { true, false })
+            foreach (int way in new[] { 1, -1 })
+            {
+                var names = Array.ConvertAll(files, f => extension ? Path.GetFileName(f) : Path.GetFileNameWithoutExtension(f));
+                int breaks = 0;
+                int start = 0;
+                for (int i = 0; i < n; i++)
+                    if (StrCmpLogicalW(names[i], names[(i + 1) % n]) * way > 0)
+                    {
+                        breaks++;
+                        start = (i + 1) % n;
+                    }
+                if (breaks != 1)
+                    continue;
+                var shown = new string[n];
+                for (int i = 0; i < n; i++)
+                    shown[i] = files[(start + i) % n];
+                return shown;
+            }
+        return files;
     }
 
     static string NewPipeName()
     {
         return PipePrefix + "-" + Guid.NewGuid().ToString("N").Substring(0, 12);
-    }
-
-    static string ReadBurstPipe(MemoryMappedViewAccessor burst)
-    {
-        int n = burst.ReadUInt16(8);
-        if (n == 0 || n > BurstNameChars)
-            return null;
-        var name = new char[n];
-        burst.ReadArray(10, name, 0, n);
-        return new string(name);
-    }
-
-    static void WriteBurstPipe(MemoryMappedViewAccessor burst, string pipe, bool ctrl)
-    {
-        burst.Write(8, (ushort)pipe.Length);
-        burst.WriteArray(10, pipe.ToCharArray(), 0, pipe.Length);
-        burst.Write(BurstCtrlAt, (byte)(ctrl ? 1 : 0));
     }
 
     // The pipes of the mpv players this launcher started (\\.\pipe\ lists them
@@ -487,7 +761,7 @@ static class MpvSingle
         {
             using (var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous))
             {
-                pipe.Connect(250);
+                pipe.Connect(mode == "append" ? BurstPipeMs : 250);
                 uint id;
                 if (GetNamedPipeServerProcessId(pipe.SafePipeHandle, out id))
                     server = (int)id;
@@ -586,16 +860,40 @@ static class MpvSingle
             RaiseRunningInstance(server);
     }
 
+    // How many of the files fit on mpv's command line (Windows takes 32767
+    // characters); the first always counts.
+    static int Fitting(string[] files)
+    {
+        int length = 1000; // mpv.com's own path and the options
+        for (int i = 0; i < files.Length; i++)
+        {
+            length += QuoteArg(files[i]).Length + 1;
+            if (length > 32000 && i > 0)
+                return i;
+        }
+        return files.Length;
+    }
+
+    static string[] Rest(string[] files)
+    {
+        int n = Fitting(files);
+        var rest = new string[files.Length - n];
+        Array.Copy(files, n, rest, 0, rest.Length);
+        return rest;
+    }
+
     // start: the first file's start position in seconds (a file that already
     // played a while in the window it leaves), as a per-file option so the
-    // files handed to this mpv later start at their beginning
+    // files handed to this mpv later start at their beginning. The files that do
+    // not fit on the command line (Rest) are the caller's to append.
     static Process LaunchNewInstance(string mpvCom, string[] files, string start, string pipeName)
     {
         // mpv.exe started from Explorer runs as a GUI program (pseudo-gui: a
         // window at once, also for a song without a picture); through mpv.com's
         // console it would not, so it is asked for.
         var sb = new StringBuilder("--player-operation-mode=pseudo-gui --input-ipc-server=\\\\.\\pipe\\").Append(pipeName).Append(' ');
-        for (int i = 0; i < files.Length; i++)
+        int fitting = Fitting(files);
+        for (int i = 0; i < fitting; i++)
         {
             if (i == 0 && start != null)
                 sb.Append("--{ --start=").Append(start).Append(' ').Append(QuoteArg(files[i])).Append(" --} ");

@@ -25,7 +25,9 @@
          itself in Firefox, and the two must match). One installed by hand
          for this mpv (from a FastStream checkout) too, when it is older than
          the release's, on its own Node.js; as new or newer, or for another
-         mpv, it stays as it is.
+         mpv, it stays as it is;
+      5. mpv's file types, where mpv-single-register.ps1 registered them for
+         this folder: run again, for what a newer mpv-single.exe needs.
 
     mpv's own files and yt-dlp.exe are not in git, so nothing here leaves
     anything to commit. Works in Windows PowerShell 5.1 and PowerShell 7.
@@ -159,6 +161,15 @@ $thisMpv = [IO.Path]::GetFullPath((Join-Path $Root 'mpv.exe'))
 if (-not $NoFastStream -and ((Test-Path -LiteralPath $marker) -or $handFor -eq $thisMpv)) {
     Write-Host '== FastStream helper' -ForegroundColor Cyan
     & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'install-faststream.ps1') -MpvExe (Join-Path $Root 'mpv.exe') -HelperOnly -Yes
+    if ($LASTEXITCODE -ne 0) { $failed++ }
+}
+
+# -- 5. mpv's file types, where mpv-single-register.ps1 made this folder's launcher their command -----
+# (a newer launcher may need more of them than the version that registered them wrote)
+$launcherKey = Get-Item -LiteralPath 'HKCU:\Software\Classes\mpv-single.File\shell\open\command' -ErrorAction SilentlyContinue
+if ($launcherKey -and "$($launcherKey.GetValue(''))" -eq ('"' + (Join-Path $Root 'mpv-single.exe') + '" "%1"')) {
+    Write-Host '== file types' -ForegroundColor Cyan
+    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'mpv-single-register.ps1') -Quiet
     if ($LASTEXITCODE -ne 0) { $failed++ }
 }
 

@@ -90,8 +90,10 @@ suite checks every feature.
 **One window for your files**
 - A video or song you open from Explorer while mpv plays a local file goes
   into that window instead of a second one, like Windows Media Player. With
-  several mpv windows open, the one you used last gets it. Files you select
-  and open together become one playlist.
+  several mpv windows open, the one you used last gets it.
+- Files you select and open together (up to 100) become one playlist of just
+  those files, in the order Explorer shows them. A file you open alone gets
+  the rest of its folder behind it.
 - A window playing a stream (from FastStream, a web link) is left alone: a
   local file then gets a window of its own.
 - While a file plays, the one you open does not replace it: banners top

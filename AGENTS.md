@@ -141,7 +141,10 @@ one-click setup runs it). A local file goes to the front-most mpv window (not a 
 file or nothing - each mpv the launcher starts has its own pipe `mpv-single-<id>` - never to
 a stream's window (a FastStream stream from its helper's `faststream-mpv-hls-*` files too); `single-instance.lua` takes it and asks with its banners. Ctrl held, or
 `--new-window`: a new mpv, raised (never minimized from its start: mpv's Vulkan output cannot start in a window with
-no size and mpv ends the file; a static check refuses `--window-minimized`); files opened together: one playlist.
+no size and mpv ends the file; a static check refuses `--window-minimized`); files marked and opened
+together: one playlist of exactly them, in Explorer's order (Explorer starts a launcher per file; the first collects
+them, mpv-single.cs), at most 100 (`MultiSelectModel` Player, which the register script writes; Explorer's own limit
+is 15, and past the limit it opens nothing).
 
 **Scripts** (each publishes its state as `user-data/<name>` for the tests):
 
@@ -174,7 +177,7 @@ no size and mpv ends the file; a static check refuses `--window-minimized`); fil
 | `subtitle-toggle.lua`, `title-bar.lua` | `c` smart subtitles; black Windows title bar (DWM) |
 | `subtitle-cleanup.lua` | at each start, deletes the subtitles uosc downloaded for a stream (`~~/subtitles`, which mpv never loads again) once they are older than a week |
 | `track-save/` | the track menus' download icon: one track of what plays, copied as it is to `Downloads\<name>.<video\|audio\|subs>[.<lang>].<ext>` (Matroska; subtitles SRT/ASS/VTT/SUP) for the menus' Load into another video; a stream's playing track from mpv's own buffer once that holds the whole file (`dump-cache`, then ffmpeg takes the track; it waits for mpv's download meanwhile), else ffmpeg.exe `-map 0:<ff-index> -c copy`, else (an mpv-only source, ffmpeg failing, none) a hidden mpv's `--stream-record` for audio and video; one at a time, a queue, a banner with progress (click: stop; "Saved": Explorer) |
-| `single-instance.lua` | takes mpv-single.exe's hand-off (`open replace\|append`); while a file plays or loads, each replace gets banners in its turn: "Play here" / "Add to queue" (with `queue/`) / "Play in a new window" (15 s; a new mpv that plays in front: launcher `--new-window`; no click = into the queue where its banner shows, else nothing); the ask-where button off: the replace at once; `new-window` for the queue's list |
+| `single-instance.lua` | takes mpv-single.exe's hand-off (`open replace\|append`); while a file plays or loads, each replace gets banners in its turn: "Play here" / "Add to queue" (with `queue/`) / "Play in a new window" (15 s; a new mpv that plays in front: launcher `--new-window`; no click = into the queue where its banner shows, else nothing); the ask-where button off: the replace at once; `new-window` for the queue's list; files marked together keep autoload.lua out of their playlist |
 | `uosc/`, `thumbfast.lua`, `autoload.lua` | vendored (uosc 5.13.0, current) |
 
 **uosc local changes**, marked `Local change` in its code, re-applied after every uosc

@@ -51,6 +51,7 @@ foreach ($name in ($names | Sort-Object -Unique)) {
         if (-not $key -or $key.GetValueNames() -notcontains 'mpv-single-was') { continue }
         try {
             $was = "$($key.GetValue('mpv-single-was'))"
+            Remove-ItemProperty -LiteralPath (Split-Path -Parent $path) -Name 'MultiSelectModel' -ErrorAction SilentlyContinue
             if ("$($key.GetValue(''))" -ne $launcherCommand) {
                 Remove-ItemProperty -LiteralPath $path -Name 'mpv-single-was'
             }
