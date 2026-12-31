@@ -63,7 +63,7 @@ function Get-MpvCommand {
 }
 
 # The verb of a command key opens up to 100 marked files; true when that is new.
-function Set-ManyFiles([string]$CommandKey) {
+function Add-MultiSelect([string]$CommandKey) {
     $verb = Split-Path -Parent $CommandKey
     if ((Get-Item -LiteralPath $verb).GetValueNames() -contains 'MultiSelectModel') { return $false }
     New-ItemProperty -LiteralPath $verb -Name 'MultiSelectModel' -Value 'Player' -PropertyType String | Out-Null
@@ -79,7 +79,7 @@ foreach ($key in @(Get-ChildItem -LiteralPath $ClassesRoot -ErrorAction Silently
         $command = Get-Item -LiteralPath "$($key.PSPath)\shell\$verb\command" -ErrorAction SilentlyContinue
         if ($command -and "$($command.GetValue(''))" -eq $launcherCommand) {
             # written before the launcher took many files at once
-            if (Set-ManyFiles "$($key.PSPath)\shell\$verb\command") { $changed++ } else { $already++ }
+            if (Add-MultiSelect "$($key.PSPath)\shell\$verb\command") { $changed++ } else { $already++ }
         }
     }
 }
@@ -94,7 +94,7 @@ foreach ($entry in @(Get-MpvCommand)) {
     if (-not $own) { New-Item -Path $userKey -Force | Out-Null }
     Set-ItemProperty -LiteralPath $userKey -Name '(default)' -Value $launcherCommand
     New-ItemProperty -LiteralPath $userKey -Name 'mpv-single-was' -Value $was -PropertyType String -Force | Out-Null
-    $null = Set-ManyFiles $userKey
+    $null = Add-MultiSelect $userKey
     $changed++
 }
 
@@ -117,7 +117,7 @@ Set-ItemProperty -Path "$progIdKey\DefaultIcon" -Name "(default)" -Value "$mpvEx
 
 New-Item -Path "$progIdKey\shell\open\command" -Force | Out-Null
 Set-ItemProperty -Path "$progIdKey\shell\open\command" -Name "(default)" -Value $launcherCommand
-$null = Set-ManyFiles "$progIdKey\shell\open\command"
+$null = Add-MultiSelect "$progIdKey\shell\open\command"
 
 foreach ($ext in $extensions) {
     # Only create the key if it's actually missing (New-Item -Force above).
