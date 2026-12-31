@@ -195,8 +195,7 @@ static class MpvSingle
         {
             Burst.BringsNothing();
             string pipe = NewPipeName();
-            Process mpv = LaunchNewInstance(mpvCom, files, start, pipe);
-            WaitForPipe(mpv, pipe);
+            OpenNew(mpvCom, files, start, pipe, launcher);
             RaiseWhenShown(pipe);
             return;
         }
@@ -212,12 +211,12 @@ static class MpvSingle
             if (role == Burst.Role.Joined)
                 return;
             if (role == Burst.Role.First)
-                files = burst.Collect(out started, out newest);
+                files = burst.Collect(out started, out newest, out ctrlHeld);
             if (role == Burst.Role.None || !Take(opening, GateWaitMs))
             {
                 // others still hold the lock: neither the burst nor a running mpv's
                 // playlist is this one's to touch
-                LaunchNewInstance(mpvCom, files, null, NewPipeName());
+                OpenNew(mpvCom, files, null, NewPipeName(), launcher);
                 return;
             }
             try
@@ -252,11 +251,7 @@ static class MpvSingle
                 {
                     string pipe = NewPipeName();
                     burst.Went(pipe, ctrlHeld, started, newest);
-                    WaitForPipe(LaunchNewInstance(mpvCom, files, null, pipe), pipe);
-                    // what did not fit on mpv's command line
-                    string[] rest = Rest(files);
-                    if (rest.Length > 0)
-                        HandOff(pipe, rest, "append", launcher, out server);
+                    OpenNew(mpvCom, files, null, pipe, launcher);
                 }
             }
             finally
@@ -346,11 +341,10 @@ static class MpvSingle
                     {
                         view.Write(CountAt, 0);
                         view.Write(EndAt, FilesAt);
-                        view.Write(CtrlAt, ctrl ? 1 : 0);
                         view.Write(NewestAt, started);
                         view.Write(OldestAt, started);
                     }
-                    else if ((view.ReadInt32(CtrlAt) != 0) != ctrl || !Together(started, view.ReadInt64(OldestAt), view.ReadInt64(NewestAt)))
+                    else if (!Together(started, view.ReadInt64(OldestAt), view.ReadInt64(NewestAt)))
                         // another burst: this one's turn comes when that one is collected
                         collecting = Runs(collector);
                     else
@@ -359,6 +353,9 @@ static class MpvSingle
                     {
                         if (!Add(files, started))
                             return Role.None;
+                        // Ctrl let go while Explorer still starts them: the first one says
+                        if (started <= view.ReadInt64(OldestAt))
+                            view.Write(CtrlAt, ctrl ? 1 : 0);
                         view.Write(NewestAt, Math.Max(started, view.ReadInt64(NewestAt)));
                         view.Write(OldestAt, Math.Min(started, view.ReadInt64(OldestAt)));
                         // one that died collecting: its files are still here
@@ -414,8 +411,9 @@ static class MpvSingle
         }
 
         // Waits until the burst is complete and takes it, in Explorer's order; first
-        // and last: the start times of its first and last launcher.
-        public string[] Collect(out long first, out long last)
+        // and last: the start times of its first and last launcher; ctrl: whether it
+        // was opened with Ctrl held.
+        public string[] Collect(out long first, out long last, out bool ctrl)
         {
             var clock = Stopwatch.StartNew();
             int had = 0;
@@ -431,6 +429,7 @@ static class MpvSingle
                     int count = ReadAll(here, out starts, out files);
                     first = view.ReadInt64(OldestAt);
                     last = view.ReadInt64(NewestAt);
+                    ctrl = view.ReadInt32(CtrlAt) != 0;
                     if (complete && count == had)
                     {
                         BringsNothing();
@@ -555,12 +554,13 @@ static class MpvSingle
     // Explorer hands the marked files over from the focused one on - after marking
     // downwards that is the last - and around: 5 8 2. Where the names show that the
     // window sorts by name (either way, extensions shown or hidden), they go back to
-    // the order it shows: 2 5 8. Sorted by anything else they stay as they came. Two
-    // files fit either way, and go from A to Z.
+    // the order it shows: 2 5 8. Sorted by anything else they stay as they came. Any
+    // three names fit one way or the other: few files that fit A to Z are put so, Z
+    // to A takes four.
     static string[] AsShown(string[] files)
     {
         int n = files.Length;
-        foreach (int way in new[] { 1, -1 })
+        foreach (int way in n < 4 ? new[] { 1 } : new[] { 1, -1 })
             foreach (bool extension in new[] { true, false })
             {
                 var names = Array.ConvertAll(files, f => extension ? Path.GetFileName(f) : Path.GetFileNameWithoutExtension(f));
@@ -887,6 +887,20 @@ static class MpvSingle
         }
         if (server > 0)
             RaiseRunningInstance(server);
+    }
+
+    // A new mpv for the files: once it answers on its pipe it gets those that did
+    // not fit on its command line, tried for as long as it runs and is not ready.
+    static void OpenNew(string mpvCom, string[] files, string start, string pipe, string launcher)
+    {
+        Process mpv = LaunchNewInstance(mpvCom, files, start, pipe);
+        WaitForPipe(mpv, pipe);
+        string[] rest = Rest(files);
+        int server;
+        var clock = Stopwatch.StartNew();
+        while (rest.Length > 0 && !HandOff(pipe, rest, "append", launcher, out server) &&
+            mpv != null && !mpv.HasExited && clock.ElapsedMilliseconds < GateWaitMs)
+            Thread.Sleep(100);
     }
 
     // How many of the files fit on mpv's command line (Windows takes 32767

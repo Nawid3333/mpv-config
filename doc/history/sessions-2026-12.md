@@ -192,3 +192,7 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   was not established.
 - autoload.lua also added files to a marked playlist in a window that had played a folder: only ones it had not added
   before (songs beside a video). single-instance.lua switches it off meanwhile (doc/scripts.md).
+- CodeRabbit's review of the pull request: "Play in a new window" with a command line near Windows' limit lost the last
+  files (98 of 100 came), Ctrl let go while Explorer still starts the files split them and held the first for 10 s, a
+  user's own `autoload-disabled` was gone after a selection, and three names prove no Z to A order. Kept: the 30 ms
+  autoload.lua gets to hear its option (nothing tells when it has): 40 switches with every core busy, none missed.

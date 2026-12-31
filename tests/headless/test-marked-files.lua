@@ -41,4 +41,13 @@ H.run(function()
 		open_here('4.mkv')
 		H.expect('... a file alone after them gets its folder again', names, '1 2 3 4', nil, 5)
 	end
+
+	-- autoload.lua switched off by the user stays off after a selection
+	mp.commandv('change-list', 'script-opts', 'append', 'autoload-disabled=yes')
+	open_here('a.flac', 'c.flac')
+	H.expect('autoload.lua switched off: marked files play', playing, 'a', nil, 5)
+	open_here('4.mkv')
+	H.expect('... and a file alone', playing, '4', nil, 5)
+	H.sleep(0.3)
+	H.eq('... without its folder: it is still off', names(), '4')
 end)

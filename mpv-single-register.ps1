@@ -67,6 +67,8 @@ function Add-MultiSelect([string]$CommandKey) {
     $verb = Split-Path -Parent $CommandKey
     if ((Get-Item -LiteralPath $verb).GetValueNames() -contains 'MultiSelectModel') { return $false }
     New-ItemProperty -LiteralPath $verb -Name 'MultiSelectModel' -Value 'Player' -PropertyType String | Out-Null
+    # ours to take away again (mpv-single-unregister.ps1)
+    New-ItemProperty -LiteralPath $CommandKey -Name 'mpv-single-many' -Value '' -PropertyType String -Force | Out-Null
     return $true
 }
 

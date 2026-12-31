@@ -48,6 +48,7 @@ local switch -- the timer that ends it once the ask-where button is off
 local banners -- (below) their clicks (banner-click.lua)
 local marked = {} ---@type string[] the files of the playlist that is a selection marked in Explorer
 local folder_off = false -- autoload.lua is switched off for it
+local folder_was ---@type string|nil autoload.lua's own disabled option before that
 local last_open = 0 -- mp.get_time() of the last hand-off
 local launcher = mp.command_native({ 'expand-path', '~~exe_dir/mpv-single.exe' })
 local spawned
@@ -506,7 +507,10 @@ mp.add_hook('on_before_start_file', 50, function(hook)
 	end
 	folder_off = off
 	if off then
+		folder_was = (mp.get_property_native('script-opts') or {})['autoload-disabled']
 		mp.commandv('change-list', 'script-opts', 'append', 'autoload-disabled=yes')
+	elseif folder_was then
+		mp.commandv('change-list', 'script-opts', 'append', 'autoload-disabled=' .. folder_was)
 	else
 		mp.commandv('change-list', 'script-opts', 'remove', 'autoload-disabled')
 	end

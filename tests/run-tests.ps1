@@ -2171,6 +2171,36 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
         Test-Check $t '... marked while another file plays, they are offered there together' (
             $offered.Count -eq 100 -and $file -eq 'c.mkv' -and @(& $players).Count -eq 1) "$($offered.Count) offered, playing $file, $(@(& $players).Count) mpv players"
 
+        # sorted by date (b a c), and Ctrl let go while Explorer still starts them: one window all the same, at once
+        & $players | Stop-Process -Force -ErrorAction SilentlyContinue
+        & $waitFor { @(& $players).Count -eq 0 }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $env:MPV_SINGLE_CTRL = '1'
+        try { [Diagnostics.Process]::Start($launcher, '"' + (Join-Path $dir 'media/b.mkv') + '"').Dispose() }
+        finally { Remove-Item Env:MPV_SINGLE_CTRL -ErrorAction SilentlyContinue }
+        foreach ($n in 'a', 'c') { [Diagnostics.Process]::Start($launcher, '"' + (Join-Path $dir "media/$n.mkv") + '"').Dispose() }
+        & $launchersDone
+        $took = $clock.ElapsedMilliseconds
+        $pipes = @(& $players | ForEach-Object { & $pipeOf $_.Id })
+        $order = if ($pipes.Count) { @(& $ask $pipes[0] 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.filename) }) -join ' ' }
+        Test-Check $t 'Ctrl let go while Explorer still starts the marked files: one window with all of them' (
+            $pipes.Count -eq 1 -and "$order".Split(' ').Count -eq 3 -and $took -lt 9000) "$($pipes.Count) mpv players, playlist: $order, $took ms"
+        Test-Check $t '... three files not in the order of their names stay as they came' ($order -eq 'b a c') "playlist: $order"
+
+        # "Play in a new window" with a command line as long as Windows takes: mpv's own is longer
+        & $players | Stop-Process -Force -ErrorAction SilentlyContinue
+        & $waitFor { @(& $players).Count -eq 0 }
+        $names = 1..99 | ForEach-Object { 'n{0:00}{1}' -f $_, ('x' * (318 - $dir.Length - 7)) }
+        $line = '--new-window -- "' + (Join-Path $dir 'media/a.mkv') + '" ' + (($names | ForEach-Object { '"' + (Join-Path $dir $_) + '"' }) -join ' ')
+        [Diagnostics.Process]::Start($launcher, $line).Dispose()
+        & $waitFor { @(& $players).Count -eq 1 }
+        $pipes = @(& $players | ForEach-Object { & $pipeOf $_.Id })
+        if ($pipes.Count) { & $waitFor { (& $ask $pipes[0] 'playlist-count') -ge 100 } }
+        $listed = @(if ($pipes.Count) { & $ask $pipes[0] 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileName($_.filename) } })
+        Test-Check $t '"Play in a new window" with the longest command line loses no file' (
+            ($listed -join ' ') -eq ((@('a.mkv') + $names) -join ' ')) "$($listed.Count) of 100 files, a command line of $($line.Length)"
+        & $launchersDone
+
         # more marked files than fit on one command line (32767 characters): two launchers with some 20000 each
         & $players | Stop-Process -Force -ErrorAction SilentlyContinue
         & $waitFor { @(& $players).Count -eq 0 }
@@ -2181,10 +2211,11 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
         & $launchersDone
         $pipes = @(& $players | ForEach-Object { & $pipeOf $_.Id })
         if ($pipes.Count -eq 1) { & $waitFor { (& $ask $pipes[0] 'playlist-count') -ge 181 } }
-        $playlist = if ($pipes.Count -eq 1) { & $ask $pipes[0] 'playlist-count' }
-        # a.mkv, given twice, is listed once or twice: the rest is appended without what is there already
+        $listed = @(if ($pipes.Count) { & $ask $pipes[0] 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileName($_.filename) } })
+        # by name: a.mkv is given twice, and counting would take it for one that is missing
+        $missing = @(foreach ($half in 1, 2) { foreach ($i in 1..90) { '{0}-{1:00}-{2}.mkv' -f $half, $i, ('x' * 120) } }) | Where-Object { $_ -notin $listed }
         Test-Check $t 'more marked files than one command line takes all go into one playlist' (
-            $pipes.Count -eq 1 -and $playlist -in 181, 182) "$($pipes.Count) mpv players, playlist-count $playlist"
+            $pipes.Count -eq 1 -and -not $missing) "$($pipes.Count) mpv players, $($listed.Count) files, missing $(@($missing).Count)"
 
         # an mpv without single-instance.lua, on the pipe name older launchers gave every mpv
         & $players | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -2252,6 +2283,9 @@ function Invoke-RegisterCheck([string]$t) {
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
     try {
         foreach ($verb in 'play', 'open') { & $set $merged 'io.mpv.mp3' $verb $pcCommand }
+        # one whose user has set the limit already: not ours to remove
+        foreach ($root in $merged, $user) { & $set $root 'io.mpv.ogg' 'open' $userCommand }
+        Set-ItemProperty -LiteralPath "$user\io.mpv.ogg\shell\open" -Name 'MultiSelectModel' -Value 'Player'
         & $set $merged 'Applications\mpv.exe' 'play' $pcCommand
         & $set $merged 'io.mpv.dvd' 'play' "`"$mpv`" dvd:// --dvd-device=`"%L`""
         & $set $merged 'io.mpv.mkv' 'play' "`"C:\Other mpv\mpv.exe`" -- `"%L`""
@@ -2308,6 +2342,8 @@ function Invoke-RegisterCheck([string]$t) {
             (& $get $user 'io.mpv.file' 'open') -eq $userCommand -and $null -eq (& $get $user 'io.mpv.file' 'open' 'mpv-single-was') -and
             (Get-Item -LiteralPath "$user\io.mpv.file\shell\open").GetValueNames() -notcontains 'MultiSelectModel') `
             "$(& $get $user 'io.mpv.file' 'open')"
+        Test-Check $t '... a limit the user had set stays, without a note of ours' (
+            (& $many 'io.mpv.ogg' 'open') -eq 'Player' -and (Get-Item -LiteralPath "$user\io.mpv.ogg\shell\open\command").GetValueNames() -notcontains 'mpv-single-many') ''
         Test-Check $t "... and 'mpv (single instance)' is gone" (
             -not (Test-Path -LiteralPath "$user\mpv-single.File") -and
             -not (Get-ItemProperty -LiteralPath "$user\.mp3\OpenWithProgids" -Name 'mpv-single.File' -ErrorAction SilentlyContinue)) ''
