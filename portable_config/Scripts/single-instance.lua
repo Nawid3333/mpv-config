@@ -46,7 +46,7 @@ local coming -- {path, timer, id}: loaded here, not playing yet; id: its playlis
 local expiry -- the timer that ends the offer with its banners
 local switch -- the timer that ends it once the ask-where button is off
 local banners -- (below) their clicks (banner-click.lua)
-local marked = {} ---@type string[] the files of the playlist that is a selection marked in Explorer
+local marked = {} ---@type table<integer, boolean> the playlist entries (id) that are a selection marked in Explorer
 local folder_off = false -- autoload.lua is switched off for it
 local folder_was ---@type string|nil autoload.lua's own disabled option before that
 local last_open = 0 -- mp.get_time() of the last hand-off
@@ -208,15 +208,19 @@ end
 ---@param burst Burst
 local function play_here(burst)
 	burst.went = 'here'
-	marked = #burst.files > 1 and { unpack(burst.files) } or {}
+	marked = {}
 	if coming then
 		coming.timer:kill()
 	end
 	coming = { path = burst.files[1], timer = mp.add_timeout(START_SECONDS, arrived) }
 	for i, file in ipairs(burst.files) do
 		local entry = mp.command_native({ 'loadfile', file, i == 1 and 'replace' or 'append' })
+		local id = entry and entry.playlist_entry_id
 		if i == 1 then
-			coming.id = entry and entry.playlist_entry_id
+			coming.id = id
+		end
+		if id and burst.files[2] then
+			marked[id] = true
 		end
 	end
 end
@@ -235,11 +239,11 @@ local function append_here(files)
 		queued_here[i] = entry.filename
 	end
 	for _, file in ipairs(files) do
-		if marked[1] then
-			marked[#marked + 1] = file
-		end
 		if not listed(queued_here, file) then
-			mp.commandv('loadfile', file, 'append')
+			local entry = mp.command_native({ 'loadfile', file, 'append' })
+			if next(marked) and entry and entry.playlist_entry_id then
+				marked[entry.playlist_entry_id] = true
+			end
 		end
 	end
 end
@@ -479,23 +483,20 @@ end
 
 banners = clicks.new('single-instance-click', BANNERS, choose)
 
---- Whether the playlist is a selection marked in Explorer: several files, one of them at least.
+--- Whether an entry of a selection marked in Explorer is still in the playlist.
 ---@return boolean
 local function plays_marked()
-	local list = mp.get_property_native('playlist') or {}
-	if #list > 1 and marked[1] then
-		for _, entry in ipairs(list) do
-			if listed(marked, entry.filename) then
-				return true
-			end
+	for _, entry in ipairs(next(marked) and mp.get_property_native('playlist') or {}) do
+		if marked[entry.id] then
+			return true
 		end
 	end
 	return false
 end
 
 -- Files marked together are the whole playlist. autoload.lua leaves a playlist alone only in a window where it has
--- added no folder yet; after that it adds what it has not added before (the other songs beside a video, a file new in
--- the folder), so it is switched off for as long as one of the marked files is listed. The hook holds the file back
+-- added no folder yet, and while more than one file is left in it; after that it adds what it has not added before (the
+-- other songs beside a video, a file new in the folder), so it is switched off for as long as one of the marked files is listed. The hook holds the file back
 -- until autoload.lua has heard it (it adds at start-file).
 mp.add_hook('on_before_start_file', 50, function(hook)
 	local off = plays_marked()
@@ -547,6 +548,14 @@ mp.observe_property('user-data/queue', 'native', function()
 		show_banners(offer)
 	end
 end)
+
+-- the launcher starts a new mpv with the marked files on its command line: they are in the playlist already
+local at_start = mp.get_property_native('playlist') or {}
+if #at_start > 1 then
+	for _, entry in ipairs(at_start) do
+		marked[entry.id] = true
+	end
+end
 
 mp.register_script_message('open', open)
 -- a banner's click without a pointer (tests): here, queue or window

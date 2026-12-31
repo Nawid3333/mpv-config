@@ -196,3 +196,6 @@ engineering log; `AGENTS.md` holds the current state and is read first).
   files (98 of 100 came), Ctrl let go while Explorer still starts the files split them and held the first for 10 s, a
   user's own `autoload-disabled` was gone after a selection, and three names prove no Z to A order. Kept: the 30 ms
   autoload.lua gets to hear its option (nothing tells when it has): 40 switches with every core busy, none missed.
+- Its second review: with the playing one of two marked files removed, the folder came back, also in a window the
+  launcher had just started; the marked files are known by their playlist entries now, not by path and count. By reading
+  only: a collector that waits 60 s for the lock, and a clock set back while it waits.

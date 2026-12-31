@@ -2186,6 +2186,17 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
         Test-Check $t 'Ctrl let go while Explorer still starts the marked files: one window with all of them' (
             $pipes.Count -eq 1 -and "$order".Split(' ').Count -eq 3 -and $took -lt 9000) "$($pipes.Count) mpv players, playlist: $order, $took ms"
         Test-Check $t '... three files not in the order of their names stay as they came' ($order -eq 'b a c') "playlist: $order"
+        # two of them removed: the last one is still a marked file, not one opened alone
+        if ($pipes.Count) {
+            foreach ($left in 'a', 'c') {
+                $null = & $call $pipes[0] '["playlist-remove","current"]'
+                & $waitFor { (& $ask $pipes[0] 'filename') -eq "$left.mkv" }
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        $file = if ($pipes.Count) { & $ask $pipes[0] 'filename' }
+        $playlist = if ($pipes.Count) { & $ask $pipes[0] 'playlist-count' }
+        Test-Check $t '... and the last one left gets no folder' ($file -eq 'c.mkv' -and $playlist -eq 1) "playing $file, playlist-count $playlist"
 
         # "Play in a new window" with a command line as long as Windows takes: mpv's own is longer
         & $players | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -2193,7 +2204,8 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
         $names = 1..99 | ForEach-Object { 'n{0:00}{1}' -f $_, ('x' * (318 - $dir.Length - 7)) }
         $line = '--new-window -- "' + (Join-Path $dir 'media/a.mkv') + '" ' + (($names | ForEach-Object { '"' + (Join-Path $dir $_) + '"' }) -join ' ')
         [Diagnostics.Process]::Start($launcher, $line).Dispose()
-        & $waitFor { @(& $players).Count -eq 1 }
+        # its pipe, not only its process: that comes a moment later
+        & $waitFor { @(& $players | ForEach-Object { & $pipeOf $_.Id }).Count -eq 1 } 20000
         $pipes = @(& $players | ForEach-Object { & $pipeOf $_.Id })
         if ($pipes.Count) { & $waitFor { (& $ask $pipes[0] 'playlist-count') -ge 100 } }
         $listed = @(if ($pipes.Count) { & $ask $pipes[0] 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileName($_.filename) } })

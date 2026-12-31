@@ -423,7 +423,9 @@ static class MpvSingle
                 var here = new HashSet<int>();
                 long[] starts;
                 string[][] files;
-                Take(gate, GateWaitMs);
+                // the others have gone: their files are this one's to open, however long it takes
+                while (!Take(gate, GateWaitMs))
+                    continue;
                 try
                 {
                     int count = ReadAll(here, out starts, out files);
@@ -446,8 +448,10 @@ static class MpvSingle
                 }
                 // looked for without the lock: the others need it to bring their files
                 int quiet = had > 1 ? BurstQuietMs : QuietMs;
-                complete = DateTime.UtcNow.Ticks - last >= TimeSpan.FromMilliseconds(quiet).Ticks &&
-                    (clock.ElapsedMilliseconds >= StragglerMs || !OthersToCome(here, first, last));
+                // (the PC's clock can be set back meanwhile: StragglerMs ends the wait by itself)
+                complete = clock.ElapsedMilliseconds >= StragglerMs ||
+                    (DateTime.UtcNow.Ticks - last >= TimeSpan.FromMilliseconds(quiet).Ticks &&
+                    !OthersToCome(here, first, last));
                 if (!complete)
                     Thread.Sleep(10);
             }
