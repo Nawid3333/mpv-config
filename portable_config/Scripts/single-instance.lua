@@ -42,7 +42,7 @@ local offer ---@type Burst|nil the banners ask about it
 local waiting = {} ---@type Burst[] opened meanwhile: asked about in turn
 local newest ---@type Burst|nil the last one opened: a file opened together with it goes where it goes
 local leaving ---@type Burst|nil "Play in a new window" taken, its last files may still come
-local coming -- {path, timer}: loaded here, not playing yet
+local coming -- {path, timer, id}: loaded here, not playing yet; id: its playlist entry
 local expiry -- the timer that ends the offer with its banners
 local switch -- the timer that ends it once the ask-where button is off
 local banners -- (below) their clicks (banner-click.lua)
@@ -213,7 +213,10 @@ local function play_here(burst)
 	end
 	coming = { path = burst.files[1], timer = mp.add_timeout(START_SECONDS, arrived) }
 	for i, file in ipairs(burst.files) do
-		mp.commandv('loadfile', file, i == 1 and 'replace' or 'append')
+		local entry = mp.command_native({ 'loadfile', file, i == 1 and 'replace' or 'append' })
+		if i == 1 then
+			coming.id = entry and entry.playlist_entry_id
+		end
 	end
 end
 
@@ -520,6 +523,12 @@ mp.register_event('file-loaded', function()
 end)
 mp.register_event('end-file', function(event)
 	if event.reason == 'error' then
+		arrived()
+	end
+end)
+-- something else took its place before it played (a newer entry has a higher id): not waited for any longer
+mp.register_event('start-file', function(event)
+	if coming and coming.id and event.playlist_entry_id > coming.id then
 		arrived()
 	end
 end)

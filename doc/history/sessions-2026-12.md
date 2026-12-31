@@ -181,6 +181,12 @@ engineering log; `AGENTS.md` holds the current state and is read first).
 - Now the first launcher collects the files, sorts them by start time, turns them back into the window's order where
   their names show it, and opens them in one go. 100 files: one window, all 100. A file alone waits at most 80 ms for
   others.
+- The first version once split 100 files into two windows with every core busy: a pause of 150 ms between two starts was
+  enough (reproduced, 3 + 3 of 6 files). Now 250 ms count as the end once a second file has come; 8 runs under full load
+  gave one window with all 100. A helper's review added: a launcher counts as late against the whole burst, not its
+  newest one (100 files take over a second), and a launcher that only holds its window open is not waited for.
+- CI's single-instance test failed once: a file taken here that another one replaced while it still loaded held up the
+  next offer for the full 2 s. The script now hears that a newer entry starts. The bug is older than this change.
 - Not taken: `DelegateExecute`, one COM call with the whole selection and no limit. The call worked once with 16 files,
   but a server that Windows itself started never got it, and then the opening program hangs for up to 2 minutes; why
   was not established.

@@ -193,6 +193,7 @@ static class MpvSingle
         // would otherwise send the file back into the window it is leaving.
         if (newWindow)
         {
+            Burst.BringsNothing();
             string pipe = NewPipeName();
             Process mpv = LaunchNewInstance(mpvCom, files, start, pipe);
             WaitForPipe(mpv, pipe);
@@ -238,7 +239,7 @@ static class MpvSingle
                 }
                 if (target != null)
                 {
-                    burst.Went(target, ctrlHeld, newest);
+                    burst.Went(target, ctrlHeld, started, newest);
                     // Handing the playlist to the running mpv is only half the job.
                     // Without this the file starts playing behind whatever window the
                     // user was looking at, which reads as "nothing happened". mpv's
@@ -250,7 +251,7 @@ static class MpvSingle
                 else
                 {
                     string pipe = NewPipeName();
-                    burst.Went(pipe, ctrlHeld, newest);
+                    burst.Went(pipe, ctrlHeld, started, newest);
                     WaitForPipe(LaunchNewInstance(mpvCom, files, null, pipe), pipe);
                     // what did not fit on mpv's command line
                     string[] rest = Rest(files);
@@ -293,9 +294,11 @@ static class MpvSingle
         const int CountAt = 8;
         const int EndAt = 12;
         const int NewestAt = 16; // start time of the last launcher of the burst being collected
-        const int WentNewestAt = 24; // ... of the one that went out last, and where it went
-        const int WentCtrlAt = 32;
-        const int WentPipeAt = 36;
+        const int OldestAt = 24; // ... of the first
+        const int WentNewestAt = 32; // the same of the burst that went out last, and where it went
+        const int WentOldestAt = 40;
+        const int WentCtrlAt = 48;
+        const int WentPipeAt = 52;
         const int PipeChars = 64;
         const int FilesAt = 256;
 
@@ -318,9 +321,12 @@ static class MpvSingle
             gate.Dispose();
         }
 
-        static bool Together(long a, long b)
+        // Whether a launcher started with the burst whose launchers started between
+        // these two times (100 take about a second).
+        static bool Together(long started, long oldest, long newest)
         {
-            return Math.Abs(a - b) <= TimeSpan.FromMilliseconds(TogetherMs).Ticks;
+            long near = TimeSpan.FromMilliseconds(TogetherMs).Ticks;
+            return started >= oldest - near && started <= newest + near;
         }
 
         // Brings this launcher's files into the burst: First collects it, Joined is
@@ -342,8 +348,9 @@ static class MpvSingle
                         view.Write(EndAt, FilesAt);
                         view.Write(CtrlAt, ctrl ? 1 : 0);
                         view.Write(NewestAt, started);
+                        view.Write(OldestAt, started);
                     }
-                    else if ((view.ReadInt32(CtrlAt) != 0) != ctrl || !Together(started, view.ReadInt64(NewestAt)))
+                    else if ((view.ReadInt32(CtrlAt) != 0) != ctrl || !Together(started, view.ReadInt64(OldestAt), view.ReadInt64(NewestAt)))
                         // another burst: this one's turn comes when that one is collected
                         collecting = Runs(collector);
                     else
@@ -353,6 +360,7 @@ static class MpvSingle
                         if (!Add(files, started))
                             return Role.None;
                         view.Write(NewestAt, Math.Max(started, view.ReadInt64(NewestAt)));
+                        view.Write(OldestAt, Math.Min(started, view.ReadInt64(OldestAt)));
                         // one that died collecting: its files are still here
                         if (collector != 0 && Runs(collector))
                             return Role.Joined;
@@ -421,11 +429,13 @@ static class MpvSingle
                 try
                 {
                     int count = ReadAll(here, out starts, out files);
+                    first = view.ReadInt64(OldestAt);
                     last = view.ReadInt64(NewestAt);
                     if (complete && count == had)
                     {
+                        BringsNothing();
                         view.Write(CollectorAt, 0);
-                        return InOrder(starts, files, out first);
+                        return InOrder(starts, files);
                     }
                     if (count != had)
                         clock.Restart();
@@ -438,14 +448,32 @@ static class MpvSingle
                 // looked for without the lock: the others need it to bring their files
                 int quiet = had > 1 ? BurstQuietMs : QuietMs;
                 complete = DateTime.UtcNow.Ticks - last >= TimeSpan.FromMilliseconds(quiet).Ticks &&
-                    (clock.ElapsedMilliseconds >= StragglerMs || !OthersToCome(here, last));
+                    (clock.ElapsedMilliseconds >= StragglerMs || !OthersToCome(here, first, last));
                 if (!complete)
                     Thread.Sleep(10);
             }
         }
 
+        // A launcher that still runs but has no file to bring says so with a mutex of
+        // this name: one that opens its burst, or a banner's new window.
+        static Mutex nothing;
+
+        public static void BringsNothing()
+        {
+            nothing = new Mutex(false, BurstLock + "-" + Process.GetCurrentProcess().Id);
+        }
+
+        static bool HasNothing(int id)
+        {
+            Mutex mark;
+            if (!Mutex.TryOpenExisting(BurstLock + "-" + id, out mark))
+                return false;
+            mark.Dispose();
+            return true;
+        }
+
         // whether a launcher started with this burst has not brought its file yet
-        static bool OthersToCome(HashSet<int> here, long newest)
+        static bool OthersToCome(HashSet<int> here, long oldest, long newest)
         {
             using (var me = Process.GetCurrentProcess())
                 foreach (var p in Process.GetProcessesByName(me.ProcessName))
@@ -454,7 +482,7 @@ static class MpvSingle
                         try
                         {
                             if (!here.Contains(p.Id) && p.SessionId == me.SessionId && !p.HasExited &&
-                                Together(p.StartTime.ToUniversalTime().Ticks, newest))
+                                Together(p.StartTime.ToUniversalTime().Ticks, oldest, newest) && !HasNothing(p.Id))
                                 return true;
                         }
                         catch
@@ -488,10 +516,9 @@ static class MpvSingle
             return count;
         }
 
-        static string[] InOrder(long[] starts, string[][] files, out long first)
+        static string[] InOrder(long[] starts, string[][] files)
         {
             Array.Sort(starts, files);
-            first = starts[0];
             var all = new List<string>();
             foreach (var f in files)
                 all.AddRange(f);
@@ -504,7 +531,7 @@ static class MpvSingle
         {
             int n = view.ReadUInt16(WentPipeAt);
             if (n == 0 || n > PipeChars || (view.ReadInt32(WentCtrlAt) != 0) != ctrl ||
-                !Together(started, view.ReadInt64(WentNewestAt)))
+                !Together(started, view.ReadInt64(WentOldestAt), view.ReadInt64(WentNewestAt)))
                 return null;
             var name = new char[n];
             view.ReadArray(WentPipeAt + 2, name, 0, n);
@@ -512,8 +539,9 @@ static class MpvSingle
         }
 
         // Under the opening lock, as PipeBefore: where this launcher's burst goes.
-        public void Went(string pipe, bool ctrl, long newest)
+        public void Went(string pipe, bool ctrl, long oldest, long newest)
         {
+            view.Write(WentOldestAt, oldest);
             view.Write(WentNewestAt, newest);
             view.Write(WentCtrlAt, ctrl ? 1 : 0);
             view.Write(WentPipeAt, (ushort)pipe.Length);
@@ -527,12 +555,13 @@ static class MpvSingle
     // Explorer hands the marked files over from the focused one on - after marking
     // downwards that is the last - and around: 5 8 2. Where the names show that the
     // window sorts by name (either way, extensions shown or hidden), they go back to
-    // the order it shows: 2 5 8. Sorted by anything else they stay as they came.
+    // the order it shows: 2 5 8. Sorted by anything else they stay as they came. Two
+    // files fit either way, and go from A to Z.
     static string[] AsShown(string[] files)
     {
         int n = files.Length;
-        foreach (bool extension in new[] { true, false })
-            foreach (int way in new[] { 1, -1 })
+        foreach (int way in new[] { 1, -1 })
+            foreach (bool extension in new[] { true, false })
             {
                 var names = Array.ConvertAll(files, f => extension ? Path.GetFileName(f) : Path.GetFileNameWithoutExtension(f));
                 int breaks = 0;
