@@ -171,8 +171,9 @@ installers' downloads.
 
 `mpv-single.exe` (what Explorer starts for mpv's file types) is checked in the headless tier,
 built from `mpv-single.cs` with .NET Framework's `csc.exe` into its own folder, with
-`single-instance.lua`, mpv with `vo=null`/`ao=null`: three files opened at once go into one mpv
-(in mpv's GUI mode) and its playlist; a file opened later replaces them in that mpv, not in one
+`single-instance.lua` and `autoload.lua`, mpv with `vo=null`/`ao=null`: three files opened at once go into one mpv
+(in mpv's GUI mode) and are its playlist, in the order Explorer shows them, 100 of them and more than one command line takes too, also with Ctrl let go meanwhile
+(`test-marked-files.lua`: the same in a window that has played a folder); a file opened later replaces them in that mpv, not in one
 that plays a stream; the banner's way out plays it on in a second mpv from where it got to and
 puts the old files back; Ctrl opens a new mpv (`MPV_SINGLE_CTRL`: no key press is sent); with
 only a stream playing a local file gets its own mpv, and one opened 1.1 s later, while that mpv

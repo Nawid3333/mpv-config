@@ -452,6 +452,23 @@ H.run(function()
 		return mp.get_property_number('playlist-count')
 	end, 2)
 
+	-- a file taken here that another one replaces while it still loads: the next hand-off is asked about at once, not
+	-- after START_SECONDS
+	H.load(new) -- it plays: opened again while it still loads, it would count as opened twice
+	local entry = mp.get_property_number('playlist/0/id')
+	open('replace', new)
+	H.check(
+		'the file that plays is taken here again',
+		H.wait_until(function()
+			return mp.get_property_number('playlist/0/id') ~= entry
+		end, 3)
+	)
+	H.load(before)
+	open('replace', new)
+	H.check('a file replaced while it loads holds up no offer', H.wait_until(offer, 1))
+	mp.commandv('script-message-to', 'single_instance', 'choose', 'none')
+	H.expect('... (left alone)', offer, nil)
+
 	-- what plays comes to its end while the banners ask: nothing to lose any more, the offered file plays here
 	H.load(before)
 	mp.commandv('seek', tostring(mp.get_property_number('duration') - 1.5), 'absolute', 'exact')

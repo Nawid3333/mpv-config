@@ -51,6 +51,11 @@ foreach ($name in ($names | Sort-Object -Unique)) {
         if (-not $key -or $key.GetValueNames() -notcontains 'mpv-single-was') { continue }
         try {
             $was = "$($key.GetValue('mpv-single-was'))"
+            # only where register added it
+            if ($key.GetValueNames() -contains 'mpv-single-many') {
+                Remove-ItemProperty -LiteralPath (Split-Path -Parent $path) -Name 'MultiSelectModel' -ErrorAction SilentlyContinue
+                Remove-ItemProperty -LiteralPath $path -Name 'mpv-single-many'
+            }
             if ("$($key.GetValue(''))" -ne $launcherCommand) {
                 Remove-ItemProperty -LiteralPath $path -Name 'mpv-single-was'
             }

@@ -1916,7 +1916,8 @@ function Invoke-StaticCheck {
 # mpv-single.exe (what Explorer starts for mpv's file types), built from
 # mpv-single.cs, with single-instance.lua: files opened at once - Explorer
 # starts one launcher per selected file, within a few milliseconds - go into
-# ONE mpv (in mpv's GUI mode), all of them in its playlist; a file opened later
+# ONE mpv (in mpv's GUI mode), all of them in its playlist, in the order its window
+# shows, more than a command line takes too; a file opened later
 # is offered in that mpv, never in one that plays a stream, which plays its files
 # on; the banner "Play in a new window" (choose window) gives the new file a
 # second mpv that plays (not minimized); Ctrl opens a new mpv; with only a stream playing a local
@@ -1955,8 +1956,10 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
         Copy-Item -LiteralPath (Join-Path $Cfg "script-modules/$module") (Join-Path $dir "portable_config/script-modules/$module")
     }
     Copy-Item -LiteralPath (Join-Path $Cfg 'Scripts/auto-start.lua') (Join-Path $dir 'portable_config/auto-start.lua')
+    # adds a file's folder to its playlist: not to files marked together
+    Copy-Item -LiteralPath (Join-Path $Cfg 'Scripts/autoload.lua') (Join-Path $dir 'portable_config/autoload.lua')
     Set-Content -LiteralPath (Join-Path $dir 'portable_config/mpv.conf') (
-        "vo=null`nao=null`nkeep-open=no`nidle=no`nload-scripts=no`nscript=~~/single-instance.lua`nscript=~~/auto-start.lua`n" +
+        "vo=null`nao=null`nkeep-open=no`nidle=no`nload-scripts=no`nscript=~~/single-instance.lua`nscript=~~/auto-start.lua`nscript=~~/autoload.lua`n" +
         "script-opts=single_instance-banner_seconds=60`nloop-file=inf")
     foreach ($n in 'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h') { Copy-Item -LiteralPath (Join-Path $Media 'plain/clip.mkv') (Join-Path $dir "media/$n.mkv") }
     $launcher = Join-Path $dir 'mpv-single.exe'
@@ -2013,7 +2016,8 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
     $stream = $other = $bare = $package = $null
     try {
         $env:MPV_SINGLE_PIPE_PREFIX = $prefix
-        foreach ($n in 'a', 'b', 'c') { & $open $n }
+        # as Explorer starts them for a, b and c marked with the focus on b: from that one on and around
+        foreach ($n in 'b', 'c', 'a') { & $open $n }
         & $launchersDone
         # the old launcher ended at once: its mpv players start a moment later
         Start-Sleep -Milliseconds 1500
@@ -2021,7 +2025,11 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
         $main = if ($first.Count -eq 1) { & $pipeOf $first[0].Id }
         $playlist = if ($main) { & $ask $main 'playlist-count' }
         Test-Check $t 'three files opened at once go into one mpv' ($first.Count -eq 1 -and $main) "$($first.Count) mpv players, pipe $main"
-        Test-Check $t '... all three in its playlist' ($playlist -eq 3) "playlist-count $playlist"
+        Test-Check $t '... those three are its playlist, not their folder' ($playlist -eq 3) "playlist-count $playlist"
+        $order = if ($main) { @(& $ask $main 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.filename) }) -join ' ' }
+        Test-Check $t "... in the order Explorer's window shows, not the one they were started in" ($order -eq 'a b c') "playlist: $order"
+        $playing = if ($main) { & $ask $main 'filename' }
+        Test-Check $t '... from the first' ($playing -eq 'a.mkv') "playing $playing"
         # as mpv.exe started from Explorer: a window at once, also for a song with no picture
         $mode = if ($main) { & $ask $main 'player-operation-mode' }
         Test-Check $t "... in mpv's GUI mode (pseudo-gui), not mpv.com's console mode" ($mode -eq 'pseudo-gui') "player-operation-mode $mode"
@@ -2137,6 +2145,90 @@ function Invoke-LauncherCheck([string]$Exe, [string]$Media) {
             $count -eq 1 -and $pkgPath -like '*faststream-mpv-hls-tst201*0.m3u8') "$count mpv players, the stream mpv plays $pkgPath"
         $package | Stop-Process -Force -ErrorAction SilentlyContinue
 
+        # as many as Explorer opens at once: 100 launchers, started one after the other
+        & $players | Stop-Process -Force -ErrorAction SilentlyContinue
+        & $waitFor { @(& $players).Count -eq 0 }
+        $hundred = 1..100 | ForEach-Object { Join-Path $dir ('media/{0:000}.mkv' -f $_) }
+        foreach ($f in $hundred) { [IO.File]::Copy((Join-Path $dir 'media/a.mkv'), $f, $true) }
+        foreach ($f in $hundred[50..99] + $hundred[0..49]) { [Diagnostics.Process]::Start($launcher, "`"$f`"").Dispose() }
+        & $launchersDone
+        $pipes = @(& $players | ForEach-Object { & $pipeOf $_.Id })
+        $listed = @(if ($pipes.Count) { & $ask $pipes[0] 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileName($_.filename) } })
+        $same = ($listed -join ' ') -eq (($hundred | ForEach-Object { [IO.Path]::GetFileName($_) }) -join ' ')
+        Test-Check $t '100 files marked together are one playlist in one mpv, in order' (
+            $pipes.Count -eq 1 -and $same) "$($pipes.Count) mpv players, $($listed.Count) files from $($listed | Select-Object -First 3)"
+        # ... and into a window that plays: one offer of all of them
+        & $players | Stop-Process -Force -ErrorAction SilentlyContinue
+        & $waitFor { @(& $players).Count -eq 0 }
+        & $open 'c'
+        & $launchersDone
+        $main = @(& $players | ForEach-Object { & $pipeOf $_.Id }) | Select-Object -First 1
+        foreach ($f in $hundred) { [Diagnostics.Process]::Start($launcher, "`"$f`"").Dispose() }
+        & $launchersDone
+        if ($main) { & $waitFor { (& $offerFiles $main) -like '*100.mkv' } 10000 }
+        $offered = @(if ($main) { (& $offerFiles $main) -split '(?<=\.mkv) ' })
+        $file = if ($main) { & $ask $main 'filename' }
+        Test-Check $t '... marked while another file plays, they are offered there together' (
+            $offered.Count -eq 100 -and $file -eq 'c.mkv' -and @(& $players).Count -eq 1) "$($offered.Count) offered, playing $file, $(@(& $players).Count) mpv players"
+
+        # sorted by date (b a c), and Ctrl let go while Explorer still starts them: one window all the same, at once
+        & $players | Stop-Process -Force -ErrorAction SilentlyContinue
+        & $waitFor { @(& $players).Count -eq 0 }
+        $clock = [Diagnostics.Stopwatch]::StartNew()
+        $env:MPV_SINGLE_CTRL = '1'
+        try { [Diagnostics.Process]::Start($launcher, '"' + (Join-Path $dir 'media/b.mkv') + '"').Dispose() }
+        finally { Remove-Item Env:MPV_SINGLE_CTRL -ErrorAction SilentlyContinue }
+        foreach ($n in 'a', 'c') { [Diagnostics.Process]::Start($launcher, '"' + (Join-Path $dir "media/$n.mkv") + '"').Dispose() }
+        & $launchersDone
+        $took = $clock.ElapsedMilliseconds
+        $pipes = @(& $players | ForEach-Object { & $pipeOf $_.Id })
+        $order = if ($pipes.Count) { @(& $ask $pipes[0] 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileNameWithoutExtension($_.filename) }) -join ' ' }
+        Test-Check $t 'Ctrl let go while Explorer still starts the marked files: one window with all of them' (
+            $pipes.Count -eq 1 -and "$order".Split(' ').Count -eq 3 -and $took -lt 9000) "$($pipes.Count) mpv players, playlist: $order, $took ms"
+        Test-Check $t '... three files not in the order of their names stay as they came' ($order -eq 'b a c') "playlist: $order"
+        # two of them removed: the last one is still a marked file, not one opened alone
+        if ($pipes.Count) {
+            foreach ($left in 'a', 'c') {
+                $null = & $call $pipes[0] '["playlist-remove","current"]'
+                & $waitFor { (& $ask $pipes[0] 'filename') -eq "$left.mkv" }
+            }
+            Start-Sleep -Milliseconds 500
+        }
+        $file = if ($pipes.Count) { & $ask $pipes[0] 'filename' }
+        $playlist = if ($pipes.Count) { & $ask $pipes[0] 'playlist-count' }
+        Test-Check $t '... and the last one left gets no folder' ($file -eq 'c.mkv' -and $playlist -eq 1) "playing $file, playlist-count $playlist"
+
+        # "Play in a new window" with a command line as long as Windows takes: mpv's own is longer
+        & $players | Stop-Process -Force -ErrorAction SilentlyContinue
+        & $waitFor { @(& $players).Count -eq 0 }
+        $names = 1..99 | ForEach-Object { 'n{0:00}{1}' -f $_, ('x' * (318 - $dir.Length - 7)) }
+        $line = '--new-window -- "' + (Join-Path $dir 'media/a.mkv') + '" ' + (($names | ForEach-Object { '"' + (Join-Path $dir $_) + '"' }) -join ' ')
+        [Diagnostics.Process]::Start($launcher, $line).Dispose()
+        # its pipe, not only its process: that comes a moment later
+        & $waitFor { @(& $players | ForEach-Object { & $pipeOf $_.Id }).Count -eq 1 } 20000
+        $pipes = @(& $players | ForEach-Object { & $pipeOf $_.Id })
+        if ($pipes.Count) { & $waitFor { (& $ask $pipes[0] 'playlist-count') -ge 100 } }
+        $listed = @(if ($pipes.Count) { & $ask $pipes[0] 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileName($_.filename) } })
+        Test-Check $t '"Play in a new window" with the longest command line loses no file' (
+            ($listed -join ' ') -eq ((@('a.mkv') + $names) -join ' ')) "$($listed.Count) of 100 files, a command line of $($line.Length)"
+        & $launchersDone
+
+        # more marked files than fit on one command line (32767 characters): two launchers with some 20000 each
+        & $players | Stop-Process -Force -ErrorAction SilentlyContinue
+        & $waitFor { @(& $players).Count -eq 0 }
+        foreach ($half in 1, 2) {
+            $long = 1..90 | ForEach-Object { '"' + (Join-Path $dir ('media/{0}-{1:00}-{2}.mkv' -f $half, $_, ('x' * 120))) + '"' }
+            $null = Start-Process -FilePath $launcher -ArgumentList (@('"' + (Join-Path $dir 'media/a.mkv') + '"') + $long)
+        }
+        & $launchersDone
+        $pipes = @(& $players | ForEach-Object { & $pipeOf $_.Id })
+        if ($pipes.Count -eq 1) { & $waitFor { (& $ask $pipes[0] 'playlist-count') -ge 181 } }
+        $listed = @(if ($pipes.Count) { & $ask $pipes[0] 'playlist' | ForEach-Object { $_ } | ForEach-Object { [IO.Path]::GetFileName($_.filename) } })
+        # by name: a.mkv is given twice, and counting would take it for one that is missing
+        $missing = @(foreach ($half in 1, 2) { foreach ($i in 1..90) { '{0}-{1:00}-{2}.mkv' -f $half, $i, ('x' * 120) } }) | Where-Object { $_ -notin $listed }
+        Test-Check $t 'more marked files than one command line takes all go into one playlist' (
+            $pipes.Count -eq 1 -and -not $missing) "$($pipes.Count) mpv players, $($listed.Count) files, missing $(@($missing).Count)"
+
         # an mpv without single-instance.lua, on the pipe name older launchers gave every mpv
         & $players | Stop-Process -Force -ErrorAction SilentlyContinue
         $stream | Stop-Process -Force -ErrorAction SilentlyContinue
@@ -2203,6 +2295,9 @@ function Invoke-RegisterCheck([string]$t) {
     Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue
     try {
         foreach ($verb in 'play', 'open') { & $set $merged 'io.mpv.mp3' $verb $pcCommand }
+        # one whose user has set the limit already: not ours to remove
+        foreach ($root in $merged, $user) { & $set $root 'io.mpv.ogg' 'open' $userCommand }
+        Set-ItemProperty -LiteralPath "$user\io.mpv.ogg\shell\open" -Name 'MultiSelectModel' -Value 'Player'
         & $set $merged 'Applications\mpv.exe' 'play' $pcCommand
         & $set $merged 'io.mpv.dvd' 'play' "`"$mpv`" dvd:// --dvd-device=`"%L`""
         & $set $merged 'io.mpv.mkv' 'play' "`"C:\Other mpv\mpv.exe`" -- `"%L`""
@@ -2223,14 +2318,23 @@ function Invoke-RegisterCheck([string]$t) {
             "$(& $get $user 'io.mpv.file' 'open') / was $(& $get $user 'io.mpv.file' 'open' 'mpv-single-was')"
         Test-Check $t "... a disc handler and another mpv's file type stay as they are" (
             -not (Test-Path -LiteralPath "$user\io.mpv.dvd") -and -not (Test-Path -LiteralPath "$user\io.mpv.mkv")) ''
+        $many = {
+            param([string]$Name, [string]$Verb)
+            (Get-ItemProperty -LiteralPath "$user\$Name\shell\$Verb" -ErrorAction SilentlyContinue).PSObject.Properties['MultiSelectModel'].Value
+        }
+        $models = @((& $many 'io.mpv.mp3' 'play'), (& $many 'io.mpv.mp3' 'open'), (& $many 'io.mpv.file' 'open'), (& $many 'mpv-single.File' 'open'))
+        Test-Check $t '... and Explorer may open 100 marked files with them, not 15' (($models -join ',') -eq 'Player,Player,Player,Player') ($models -join ',')
         Test-Check $t "... and 'mpv (single instance)' is in Open with" (
             (Get-ItemProperty -LiteralPath "$user\.mp3\OpenWithProgids" -Name 'mpv-single.File' -ErrorAction SilentlyContinue) -and
             (& $get $user 'mpv-single.File' 'open') -eq $launcher) ''
 
         # the user's commands as Windows would read them now, then a second run
         & $set $merged 'io.mpv.file' 'open' $launcher
+        # (one of them registered before the launcher took many files)
+        Remove-ItemProperty -LiteralPath "$user\io.mpv.mp3\shell\play" -Name 'MultiSelectModel'
         $r = & $run 'mpv-single-register.ps1' @('-MergedRoot', $merged)
         Test-Check $t '... run again, it does not call the types unregistered' ($r.Out -notmatch 'not registered here') $r.Out
+        Test-Check $t '... gives 100 files to a type registered before it did that' ((& $many 'io.mpv.mp3' 'play') -eq 'Player') $r.Out
         Test-Check $t '... and keeps the commands it kept the first time' (
             $r.Code -eq 0 -and (& $get $user 'io.mpv.file' 'open' 'mpv-single-was') -eq $userCommand -and
             (& $get $user 'io.mpv.mp3' 'play' 'mpv-single-was') -eq '') $r.Out
@@ -2247,8 +2351,11 @@ function Invoke-RegisterCheck([string]$t) {
         Test-Check $t '... the commands over the PC-wide entries are gone' (
             -not (Test-Path -LiteralPath "$user\io.mpv.mp3") -and -not (Test-Path -LiteralPath "$user\Applications\mpv.exe")) ''
         Test-Check $t "... the user's own entry has its command back" (
-            (& $get $user 'io.mpv.file' 'open') -eq $userCommand -and $null -eq (& $get $user 'io.mpv.file' 'open' 'mpv-single-was')) `
+            (& $get $user 'io.mpv.file' 'open') -eq $userCommand -and $null -eq (& $get $user 'io.mpv.file' 'open' 'mpv-single-was') -and
+            (Get-Item -LiteralPath "$user\io.mpv.file\shell\open").GetValueNames() -notcontains 'MultiSelectModel') `
             "$(& $get $user 'io.mpv.file' 'open')"
+        Test-Check $t '... a limit the user had set stays, without a note of ours' (
+            (& $many 'io.mpv.ogg' 'open') -eq 'Player' -and (Get-Item -LiteralPath "$user\io.mpv.ogg\shell\open\command").GetValueNames() -notcontains 'mpv-single-many') ''
         Test-Check $t "... and 'mpv (single instance)' is gone" (
             -not (Test-Path -LiteralPath "$user\mpv-single.File") -and
             -not (Get-ItemProperty -LiteralPath "$user\.mp3\OpenWithProgids" -Name 'mpv-single.File' -ErrorAction SilentlyContinue)) ''
@@ -2542,6 +2649,9 @@ function Initialize-Media([string]$Exe, [bool]$Gpu) {
         $r = Invoke-Mpv $Exe @('--no-config', '--really-quiet', 'av://lavfi:sine=frequency=440:duration=3', "--o=$song", '--oac=flac')
         if (-not (Test-Path $song)) { throw "encoding $song failed: $($r.StdErr)" }
     }
+    # marked files: four videos and three songs in one folder
+    foreach ($n in 1..4) { Initialize-Clip $Exe (Join-Path $m "marked/$n.mkv") 320x180 10 }
+    foreach ($n in 'a', 'b', 'c') { Copy-Item -LiteralPath $song (Join-Path $m "marked/$n.flac") }
     # Songs for music-info.lua: tagged (with a cover.jpg next to it, which mpv
     # loads as album art), untagged (two, so autoload queues an "up next"), and
     # a title that carries its featured artist.
@@ -3002,6 +3112,7 @@ $HeadlessTests = @(
     @{ Name = 'subtitle-sync-lanes'; Phases = @(@{ Script = 'headless/test-subtitle-sync-lanes.lua'; File = 'sync/talk.mkv' }) }
     @{ Name = 'menus'; Phases = @(@{ Script = 'headless/test-menus.lua'; File = 'plain/clip.mkv' }) }
     @{ Name = 'autoload'; Phases = @(@{ Script = 'headless/test-autoload.lua'; File = 'autoload/episode1.mkv' }) }
+    @{ Name = 'marked-files'; Phases = @(@{ Script = 'headless/test-marked-files.lua'; File = 'marked/2.mkv' }) }
     @{ Name = 'upscale'; Phases = @(@{ Script = 'headless/test-upscale.lua'; File = 'plain/clip.mkv' }) }
     @{ Name = 'sharpness-memory'; Phases = @(
             @{ Script = 'headless/test-sharpness-save.lua'; File = 'plain/clip.mkv' }
@@ -3100,7 +3211,8 @@ $ShardSeconds = @{
     'keys' = 9.1
     'menus' = 1.5
     'mouse' = 3.4
-    'mpv-single' = 15.4
+    'marked-files' = 5
+    'mpv-single' = 30
     'music-info' = 1.0
     'notify-narrow' = 0.6
     'notify-render' = 1.1

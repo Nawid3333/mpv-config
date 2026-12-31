@@ -167,3 +167,37 @@ engineering log; `AGENTS.md` holds the current state and is read first).
 - Two reviews (CodeRabbit twice, Codex twice) found the rest: the old order in the queue whichever window fails first, a
   window that opened after its time was up (the item leaves the queue again), a button only while FastStream's helper is
   alive.
+
+## 2026-12-31: files marked in Explorer are one playlist
+
+- The owner: marking many files and pressing Enter opened "just one". Reproduced with the shell's own default verb on a
+  made-up file type, this config and mpv-single.exe: 2, 5 and 8 of a folder of 12 gave a playlist of all 12, playing 2.
+  Explorer starts one launcher per file; the first started mpv with its file alone, and autoload.lua added the folder
+  before the others came. Past 15 files Explorer offers no verb at all: Enter does nothing.
+- Measured: launchers start in the order Explorer hands the files over, but do not run in it. That order starts at the
+  focused file and goes around (5 8 2), read off a real Explorer view in a hidden window. The starts are 9-21 ms apart,
+  35 ms at most with every core busy (100 files: 0.7-1.1 s in all). `MultiSelectModel` Player raises 15 to 100; 101
+  offer no verb again.
+- Now the first launcher collects the files, sorts them by start time, turns them back into the window's order where
+  their names show it, and opens them in one go. 100 files: one window, all 100. A file alone waits at most 80 ms for
+  others.
+- The first version once split 100 files into two windows with every core busy: a pause of 150 ms between two starts was
+  enough (reproduced, 3 + 3 of 6 files). Now 250 ms count as the end once a second file has come; 8 runs under full load
+  gave one window with all 100. A helper's review added: a launcher counts as late against the whole burst, not its
+  newest one (100 files take over a second), and a launcher that only holds its window open is not waited for.
+- CI's single-instance test failed once: a file taken here that another one replaced while it still loaded held up the
+  next offer for the full 2 s. The script now hears that a newer entry starts. The bug is older than this change.
+- Not taken: `DelegateExecute`, one COM call with the whole selection and no limit. The call worked once with 16 files,
+  but a server that Windows itself started never got it, and then the opening program hangs for up to 2 minutes; why
+  was not established.
+- autoload.lua also added files to a marked playlist in a window that had played a folder: only ones it had not added
+  before (songs beside a video). single-instance.lua switches it off meanwhile (doc/scripts.md).
+- CodeRabbit's review of the pull request: "Play in a new window" with a command line near Windows' limit lost the last
+  files (98 of 100 came), Ctrl let go while Explorer still starts the files split them and held the first for 10 s, a
+  user's own `autoload-disabled` was gone after a selection, and three names prove no Z to A order. Kept: the 30 ms
+  autoload.lua gets to hear its option (nothing tells when it has): 40 switches with every core busy, none missed.
+- Its second review: with the playing one of two marked files removed, the folder came back, also in a window the
+  launcher had just started; the marked files are known by their playlist entries now, not by path and count. And two
+  rare ones where nothing opened: another program holding the lock for longer than the collector waits (60 s), and the
+  PC's clock set back meanwhile. Both reproduced with test builds (a shorter wait; the time shifted by an hour inside the
+  launcher) and a stand-in for mpv.com: three files, none opened before, all three now. Not in the suite.

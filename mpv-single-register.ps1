@@ -19,6 +19,9 @@
 # default player yet: right-click a file -> Open with -> Choose another app ->
 # mpv -> Always.
 #
+# Either way Explorer may open 100 marked files at once (MultiSelectModel
+# Player); without it 15, and past the limit it does nothing at all.
+#
 # mpv-install.bat and mpv --register write mpv.exe back into their entries: run
 # this again after them. mpv-single-unregister.ps1 undoes all of it.
 #
@@ -59,6 +62,16 @@ function Get-MpvCommand {
     }
 }
 
+# The verb of a command key opens up to 100 marked files; true when that is new.
+function Add-MultiSelect([string]$CommandKey) {
+    $verb = Split-Path -Parent $CommandKey
+    if ((Get-Item -LiteralPath $verb).GetValueNames() -contains 'MultiSelectModel') { return $false }
+    New-ItemProperty -LiteralPath $verb -Name 'MultiSelectModel' -Value 'Player' -PropertyType String | Out-Null
+    # ours to take away again (mpv-single-unregister.ps1)
+    New-ItemProperty -LiteralPath $CommandKey -Name 'mpv-single-many' -Value '' -PropertyType String -Force | Out-Null
+    return $true
+}
+
 $changed = 0
 $already = 0
 # What this script wrote before, as Windows reads it now: those no longer name mpv.exe, so Get-MpvCommand skips them.
@@ -66,7 +79,10 @@ foreach ($key in @(Get-ChildItem -LiteralPath $ClassesRoot -ErrorAction Silently
     @(Get-Item -LiteralPath "$ClassesRoot\Applications\mpv.exe" -ErrorAction SilentlyContinue)) {
     foreach ($verb in 'open', 'play') {
         $command = Get-Item -LiteralPath "$($key.PSPath)\shell\$verb\command" -ErrorAction SilentlyContinue
-        if ($command -and "$($command.GetValue(''))" -eq $launcherCommand) { $already++ }
+        if ($command -and "$($command.GetValue(''))" -eq $launcherCommand) {
+            # written before the launcher took many files at once
+            if (Add-MultiSelect "$($key.PSPath)\shell\$verb\command") { $changed++ } else { $already++ }
+        }
     }
 }
 foreach ($entry in @(Get-MpvCommand)) {
@@ -80,6 +96,7 @@ foreach ($entry in @(Get-MpvCommand)) {
     if (-not $own) { New-Item -Path $userKey -Force | Out-Null }
     Set-ItemProperty -LiteralPath $userKey -Name '(default)' -Value $launcherCommand
     New-ItemProperty -LiteralPath $userKey -Name 'mpv-single-was' -Value $was -PropertyType String -Force | Out-Null
+    $null = Add-MultiSelect $userKey
     $changed++
 }
 
@@ -102,6 +119,7 @@ Set-ItemProperty -Path "$progIdKey\DefaultIcon" -Name "(default)" -Value "$mpvEx
 
 New-Item -Path "$progIdKey\shell\open\command" -Force | Out-Null
 Set-ItemProperty -Path "$progIdKey\shell\open\command" -Name "(default)" -Value $launcherCommand
+$null = Add-MultiSelect "$progIdKey\shell\open\command"
 
 foreach ($ext in $extensions) {
     # Only create the key if it's actually missing (New-Item -Force above).
