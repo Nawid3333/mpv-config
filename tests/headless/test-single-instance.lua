@@ -454,10 +454,15 @@ H.run(function()
 
 	-- a file taken here that another one replaces while it still loads: the next hand-off is asked about at once, not
 	-- after START_SECONDS
+	H.load(new) -- it plays: opened again while it still loads, it would count as opened twice
+	local entry = mp.get_property_number('playlist/0/id')
 	open('replace', new)
-	H.expect('a file taken here again: its playlist is new', function()
-		return mp.get_property_number('playlist-count')
-	end, 1)
+	H.check(
+		'the file that plays is taken here again',
+		H.wait_until(function()
+			return mp.get_property_number('playlist/0/id') ~= entry
+		end, 3)
+	)
 	H.load(before)
 	open('replace', new)
 	H.check('a file replaced while it loads holds up no offer', H.wait_until(offer, 1))
